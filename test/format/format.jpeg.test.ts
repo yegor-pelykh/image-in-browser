@@ -2,10 +2,12 @@
 
 import { describe, expect, test } from 'vitest';
 import {
+  ColorRgb8,
   ColorRgba8,
   ColorUint8,
   defaultMaxPixels,
   ExifData,
+  Format,
   IccProfile,
   IccProfileCompression,
   JpegChroma,
@@ -13,6 +15,9 @@ import {
   JpegDecoder,
   LibError,
   MemoryImage,
+  PaletteFloat32,
+  PaletteUint16,
+  PaletteUint8,
   decodeImage,
   decodeJpg,
   decodeJpgExif,
@@ -96,6 +101,36 @@ describe('Format: JPEG', () => {
     }
     out.push(...Array.from(jpg.subarray(2)));
     return Uint8Array.from(out);
+  }
+
+  /**
+   * Encodes **image** with a chroma mode and checks the decoded color, without
+   * modifying the source pixels or palette.
+   * @param {MemoryImage} image - The source image.
+   * @param {JpegChroma} chroma - The chroma subsampling mode.
+   * @param {number[]} rgb - The expected RGB color.
+   */
+  function expectJpegColor(
+    image: MemoryImage,
+    chroma: JpegChroma,
+    rgb: number[]
+  ): void {
+    const pixels = Uint8Array.from(image.toUint8Array());
+    const palette =
+      image.palette === undefined
+        ? undefined
+        : Uint8Array.from(image.palette.toUint8Array());
+    const decoded = decodeJpg({ data: encodeJpg({ image, chroma }) })!;
+    expect(decoded.width).toBe(image.width);
+    expect(decoded.height).toBe(image.height);
+    expect(decoded.numChannels).toBe(3);
+    for (const p of decoded) {
+      expect(Math.abs(p.r - rgb[0])).toBeLessThanOrEqual(3);
+      expect(Math.abs(p.g - rgb[1])).toBeLessThanOrEqual(3);
+      expect(Math.abs(p.b - rgb[2])).toBeLessThanOrEqual(3);
+    }
+    expect(image.toUint8Array()).toEqual(pixels);
+    expect(image.palette?.toUint8Array()).toEqual(palette);
   }
 
   /**
@@ -587,6 +622,151 @@ describe('Format: JPEG', () => {
   });
 
   /**
+   * Grayscale, gray-alpha, RGB, RGBA and palette sources encode to JPEG.
+   */
+  for (const chroma of [JpegChroma.yuv444, JpegChroma.yuv420]) {
+    for (const format of [Format.uint8, Format.uint16]) {
+      const scale = format === Format.uint16 ? 257 : 1;
+      test(`encodes grayscale PNG ${Format[format]} ${JpegChroma[chroma]}`, () => {
+        const image = new MemoryImage({
+          width: 13,
+          height: 11,
+          numChannels: 1,
+          format: format,
+        });
+        for (const p of image) {
+          p.setChannel(0, 255 * scale);
+        }
+        const png = decodePng({ data: encodePng({ image }) })!;
+        expect(png.numChannels).toBe(1);
+        expect(png.format).toBe(format);
+        expectJpegColor(png, chroma, [255, 255, 255]);
+      });
+
+      for (const customBackground of [false, true]) {
+        for (const alpha of [0, 128, 255]) {
+          test(`blends gray-alpha PNG ${Format[format]} ${JpegChroma[chroma]} alpha=${alpha} customBackground=${customBackground}`, () => {
+            const image = new MemoryImage({
+              width: 13,
+              height: 11,
+              numChannels: 2,
+              format: format,
+            });
+            for (const p of image) {
+              p.setChannel(0, 128 * scale);
+              p.setChannel(1, alpha * scale);
+            }
+            const png = decodePng({ data: encodePng({ image }) })!;
+            expect(png.numChannels).toBe(2);
+            expect(png.format).toBe(format);
+            if (customBackground) {
+              png.backgroundColor = new ColorRgb8(16, 64, 240);
+            }
+            const expected =
+              alpha === 255
+                ? [128, 128, 128]
+                : alpha === 0
+                  ? customBackground
+                    ? [16, 64, 240]
+                    : [255, 255, 255]
+                  : customBackground
+                    ? [72, 96, 184]
+                    : [191, 191, 191];
+            expectJpegColor(png, chroma, expected);
+          });
+        }
+      }
+
+      for (const channels of [3, 4]) {
+        test(`preserves RGB and RGBA encoding ${Format[format]} ${JpegChroma[chroma]} channels=${channels}`, () => {
+          const image = new MemoryImage({
+            width: 13,
+            height: 11,
+            numChannels: channels,
+            format: format,
+          });
+          image.backgroundColor = new ColorRgb8(16, 64, 240);
+          for (const p of image) {
+            p.setChannel(0, 40 * scale);
+            p.setChannel(1, 120 * scale);
+            p.setChannel(2, 200 * scale);
+            if (channels === 4) {
+              p.setChannel(3, 128 * scale);
+            }
+          }
+          expectJpegColor(
+            image,
+            chroma,
+            channels === 3 ? [40, 120, 200] : [28, 92, 220]
+          );
+        });
+      }
+    }
+
+    for (const channels of [1, 2, 3, 4]) {
+      test(`encodes palette channels=${channels} ${JpegChroma[chroma]}`, () => {
+        const palette = new PaletteUint8(4, channels);
+        const color =
+          channels === 1
+            ? [255]
+            : channels === 2
+              ? [128, 128]
+              : channels === 3
+                ? [40, 120, 200]
+                : [40, 120, 200, 128];
+        for (let c = 0; c < channels; ++c) {
+          palette.set(3, c, color[c]);
+        }
+        const image = new MemoryImage({
+          width: 13,
+          height: 11,
+          palette: palette,
+        });
+        image.backgroundColor = new ColorRgb8(16, 64, 240);
+        for (const p of image) {
+          p.index = 3;
+        }
+        expectJpegColor(
+          image,
+          chroma,
+          channels === 1
+            ? [255, 255, 255]
+            : channels === 2
+              ? [72, 96, 184]
+              : channels === 3
+                ? [40, 120, 200]
+                : [28, 92, 220]
+        );
+      });
+    }
+
+    for (const format of [Format.uint16, Format.float32]) {
+      test(`encodes palette format=${Format[format]} ${JpegChroma[chroma]}`, () => {
+        const palette =
+          format === Format.uint16
+            ? new PaletteUint16(4, 3)
+            : new PaletteFloat32(4, 3);
+        const max = palette.maxChannelValue;
+        palette.setRgb(
+          3,
+          (40 / 255) * max,
+          (120 / 255) * max,
+          (200 / 255) * max
+        );
+        const image = new MemoryImage({
+          width: 13,
+          height: 11,
+          palette: palette,
+        });
+        for (const p of image) {
+          p.index = 3;
+        }
+        expectJpegColor(image, chroma, [40, 120, 200]);
+      });
+    }
+  }
+
+  /**
    * Test to encode a JPEG image with default 4:4:4 chroma subsampling.
    */
   test('encode (default 4:4:4 chroma)', () => {
@@ -699,11 +879,7 @@ describe('Format: JPEG', () => {
     expect(progressive.height).toBe(baseline.height);
     for (const p of baseline) {
       const q = progressive.getPixel(p.x, p.y);
-      expect([q.r, q.g, q.b], `pixel ${p.x},${p.y}`).toEqual([
-        p.r,
-        p.g,
-        p.b,
-      ]);
+      expect([q.r, q.g, q.b], `pixel ${p.x},${p.y}`).toEqual([p.r, p.g, p.b]);
     }
   });
 

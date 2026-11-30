@@ -477,16 +477,17 @@ export class JpegEncoder implements Encoder {
 
       pixel = image.getPixel(xx, yy, pixel);
       let p: Color = pixel;
-      if (p.format !== Format.uint8) {
+      if ((p.palette?.format ?? p.format) !== Format.uint8) {
         p = p.convert({
           format: Format.uint8,
         });
       }
       let r = Math.trunc(p.r);
-      let g = Math.trunc(p.g);
-      let b = Math.trunc(p.b);
-      if (p.length > 3) {
-        const a = p.aNormalized;
+      let g = p.length < 3 ? r : Math.trunc(p.g);
+      let b = p.length < 3 ? r : Math.trunc(p.b);
+      if (p.length === 2 || p.length > 3) {
+        const a =
+          p.length === 2 ? p.toArray()[1] / p.maxChannelValue : p.aNormalized;
         const invA = 1 - a;
         r = MathUtils.clamp(
           Math.round(r * a + backgroundColor.r * invA),
