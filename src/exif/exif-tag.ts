@@ -652,6 +652,7 @@ export const ExifImageTags = new Map<number, ExifTag>([
     0x0145,
     new ExifTag({
       name: 'TileByteCounts',
+      type: IfdValueType.long,
     }),
   ],
   [
@@ -707,6 +708,7 @@ export const ExifImageTags = new Map<number, ExifTag>([
     0x0152,
     new ExifTag({
       name: 'ExtraSamples',
+      type: IfdValueType.short,
     }),
   ],
   [

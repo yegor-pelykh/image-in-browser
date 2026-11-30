@@ -93,8 +93,12 @@ export class TiffEncoder implements Encoder {
     ifd0.set('PhotometricInterpretation', type);
     ifd0.set('RowsPerStrip', image.height);
     ifd0.set('PlanarConfiguration', 1);
-    ifd0.set('TileWidth', image.width);
-    ifd0.set('TileLength', image.height);
+    for (const tag of TiffEncoder.staleLayoutTags) {
+      ifd0.set(tag, undefined);
+    }
+    if (!image.hasPalette && (nc === 2 || nc === 4)) {
+      ifd0.set('ExtraSamples', 2);
+    }
     ifd0.set('StripByteCounts', image.byteLength);
     // The pixel data is written straight from the image, without a copy.
     ifd0.set('StripOffsets', new IfdUndefinedValue(image.toUint8Array()));
@@ -120,4 +124,32 @@ export class TiffEncoder implements Encoder {
 
     return out.getBytes();
   }
+
+  /**
+   * The layout and codec tags copied from the source EXIF no longer describe
+   * the uncompressed strip data written by the encoder, and strict readers
+   * reject them.
+   */
+  private static readonly staleLayoutTags: (string | number)[] = [
+    'TileWidth',
+    'TileLength',
+    'TileOffsets',
+    'TileByteCounts',
+    'ExtraSamples',
+    'ColorMap',
+    'Predictor',
+    'FillOrder',
+    'T4Options',
+    'T6Options',
+    'YCbCrCoefficients',
+    'YCbCrSubSampling',
+    'YCbCrPositioning',
+    'JPEGProc',
+    'JPEGInterchangeFormat',
+    'JPEGInterchangeFormatLength',
+    // SubIFDs
+    0x014a,
+    // JPEGTables
+    0x015b,
+  ];
 }
