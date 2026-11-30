@@ -5,6 +5,7 @@ import {
   decodeTiff,
   encodeTiff,
   ExifData,
+  IfdAsciiValue,
   InputBuffer,
   MemoryImage,
 } from '../../src';
@@ -91,6 +92,51 @@ describe('Format: TIFF encoder', () => {
     expect(ifd.get('SamplesPerPixel')!.toInt()).toBe(4);
     expect(ifd.get('ExtraSamples')!.toInt()).toBe(2);
     ImageTestUtils.testImageEquals(image, decodeTiff({ data: bytes })!);
+  });
+
+  /**
+   * Every frame is written as a page in its own IFD.
+   */
+  test('writes every frame as a page', () => {
+    const image = _image(17, 19);
+    image.exifData.imageIfd.set('PageNumber', [0, 1]);
+    image.exifData.exifIfd.set(
+      'DateTimeOriginal',
+      new IfdAsciiValue('2026:11:23 12:00:00')
+    );
+    const frame2 = _image(5, 7, 4);
+    frame2.exifData = image.exifData;
+    image.addFrame(frame2);
+    const frame3 = _image(9, 3);
+    frame3.exifData = image.exifData;
+    image.addFrame(frame3);
+
+    const bytes = encodeTiff({ image });
+    const exif = ExifData.fromInputBuffer(
+      new InputBuffer<Uint8Array>({ buffer: bytes })
+    );
+    for (let i = 0; i < 3; ++i) {
+      const ifd = exif.get(`ifd${i}`);
+      expect(ifd.get('SubfileType')!.toInt()).toBe(2);
+      expect(ifd.get('PageNumber')!.toInt()).toBe(i);
+      expect(ifd.get('PageNumber')!.toInt(1)).toBe(3);
+      expect(ifd.sub.get('exif').get('DateTimeOriginal')!.toString()).toBe(
+        '2026:11:23 12:00:00'
+      );
+    }
+
+    const decoded = decodeTiff({ data: bytes })!;
+    expect(decoded.numFrames).toBe(3);
+    for (let i = 0; i < 3; ++i) {
+      ImageTestUtils.testImageEquals(image.frames[i], decoded.frames[i]);
+    }
+
+    const single = decodeTiff({
+      data: encodeTiff({ image, singleFrame: true }),
+    })!;
+    expect(single.numFrames).toBe(1);
+    expect(single.exifData.imageIfd.get('PageNumber')).toBeUndefined();
+    ImageTestUtils.testImageEquals(image, single);
   });
 });
 

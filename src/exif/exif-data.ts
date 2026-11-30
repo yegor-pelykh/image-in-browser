@@ -142,7 +142,7 @@ export class ExifData extends IfdContainer {
         if (dataSize > 4) dataOffset += dataSize;
       }
       for (const [subName, subDir] of ifd.sub.entries) {
-        offsets.set(subName, dataOffset);
+        offsets.set(`${name}.${subName}`, dataOffset);
         let subSize = 2 + 12 * subDir.size;
         for (const value of subDir.values) {
           const dataSize = value.dataSize;
@@ -161,10 +161,12 @@ export class ExifData extends IfdContainer {
     for (let i = 0; i < numIfd; ++i) {
       const name = dirNames[i];
       const ifd = this.directories.get(name)!;
-      if (ifd.sub.has('exif')) ifd.get(0x8769)!.setInt(offsets.get('exif')!);
+      if (ifd.sub.has('exif'))
+        ifd.get(0x8769)!.setInt(offsets.get(`${name}.exif`)!);
       if (ifd.sub.has('interop'))
-        ifd.get(0xa005)!.setInt(offsets.get('interop')!);
-      if (ifd.sub.has('gps')) ifd.get(0x8825)!.setInt(offsets.get('gps')!);
+        ifd.get(0xa005)!.setInt(offsets.get(`${name}.interop`)!);
+      if (ifd.sub.has('gps'))
+        ifd.get(0x8825)!.setInt(offsets.get(`${name}.gps`)!);
       const ifdOffset = offsets.get(name)!;
       const dataOffset = ifdOffset + 2 + 12 * ifd.size + 4;
       this.writeDirectory(out, ifd, dataOffset);
@@ -172,7 +174,7 @@ export class ExifData extends IfdContainer {
       else out.writeUint32(offsets.get(dirNames[i + 1])!);
       this.writeDirectoryLargeValues(out, ifd);
       for (const [subName, subDir] of ifd.sub.entries) {
-        const subOffset = offsets.get(subName)!;
+        const subOffset = offsets.get(`${name}.${subName}`)!;
         const dataOffset = subOffset + 2 + 12 * subDir.size;
         this.writeDirectory(out, subDir, dataOffset);
         this.writeDirectoryLargeValues(out, subDir);

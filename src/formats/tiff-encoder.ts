@@ -4,6 +4,7 @@ import { Format, FormatType } from '../color/format.js';
 import { OutputBuffer } from '../common/output-buffer.js';
 import { LibError } from '../error/lib-error.js';
 import { ExifData } from '../exif/exif-data.js';
+import { IfdDirectory } from '../exif/ifd-directory.js';
 import { IfdUndefinedValue } from '../exif/ifd-value/ifd-undefined-value.js';
 import { MemoryImage } from '../image/image.js';
 import { checkEncode } from './check-encode.js';
@@ -51,61 +52,92 @@ export class TiffEncoder implements Encoder {
    * Encodes the given image to the TIFF format.
    * @param {EncoderEncodeOptions} opt - The encoding options.
    * @param {MemoryImage} opt.image - The image to encode.
+   * @param {boolean} [opt.singleFrame] - Whether to encode only the first frame (optional).
    * @param {boolean} [opt.skipExif] - Whether to skip embedding EXIF metadata (optional).
    * @returns {Uint8Array} The encoded image.
    */
   public encode(opt: EncoderEncodeOptions): Uint8Array {
     checkEncode(opt.image);
+    const singleFrame = opt.singleFrame ?? false;
     const skipExif = opt.skipExif ?? false;
-    let image = opt.image;
+    const image = opt.image;
 
-    // TIFF is really just an EXIF structure (or, really, EXIF is just a TIFF
-    // structure).
+    const frames =
+      singleFrame || image.frames.length === 0 ? [image] : image.frames;
+    for (const frame of frames) {
+      checkEncode(frame);
+    }
 
     const exif = new ExifData();
-    if (image.exifData.size > 0 && !skipExif) {
-      exif.imageIfd.copyFrom(image.exifData.imageIfd);
+    let size = 0;
+    for (let i = 0; i < frames.length; ++i) {
+      const ifd = new IfdDirectory();
+      exif.set(`ifd${i}`, ifd);
+      size += this.addFrame(ifd, frames[i], skipExif) + 0x2000;
+      if (frames.length > 1) {
+        ifd.set('SubfileType', 2);
+        ifd.set('PageNumber', [i, frames.length]);
+      }
     }
 
-    // TODO: support encoding HDR images to TIFF.
-    if (image.isHdrFormat) {
-      image = image.convert({
-        format: Format.uint8,
-      });
+    const out = new OutputBuffer({ size: size });
+    exif.write(out);
+
+    return out.getBytes();
+  }
+
+  /**
+   * Fills **ifd0** with the tags and pixel data of **image**, returning the
+   * size of the pixel data.
+   * @param {IfdDirectory} ifd0 - The IFD to fill.
+   * @param {MemoryImage} image - The frame to encode.
+   * @param {boolean} skipExif - Whether to skip copying the source EXIF.
+   * @returns {number} The size of the pixel data.
+   */
+  private addFrame(
+    ifd0: IfdDirectory,
+    image: MemoryImage,
+    skipExif: boolean
+  ): number {
+    if (image.exifData.size > 0 && !skipExif) {
+      ifd0.copyFrom(image.exifData.imageIfd);
     }
+
+    const frame = image.isHdrFormat
+      ? image.convert({
+          format: Format.uint8,
+        })
+      : image;
 
     const type =
-      image.numChannels === 1
+      frame.numChannels === 1
         ? TiffPhotometricType.blackIsZero
-        : image.hasPalette
+        : frame.hasPalette
           ? TiffPhotometricType.palette
           : TiffPhotometricType.rgb;
 
-    const nc = image.numChannels;
+    const nc = frame.numChannels;
 
-    const ifd0 = exif.imageIfd;
-    ifd0.set('ImageWidth', image.width);
-    ifd0.set('ImageHeight', image.height);
-    ifd0.set('BitsPerSample', image.bitsPerChannel);
-    ifd0.set('SampleFormat', this.getSampleFormat(image));
-    ifd0.set('SamplesPerPixel', image.hasPalette ? 1 : nc);
+    ifd0.set('ImageWidth', frame.width);
+    ifd0.set('ImageHeight', frame.height);
+    ifd0.set('BitsPerSample', frame.bitsPerChannel);
+    ifd0.set('SampleFormat', this.getSampleFormat(frame));
+    ifd0.set('SamplesPerPixel', frame.hasPalette ? 1 : nc);
     ifd0.set('Compression', TiffCompression.none);
     ifd0.set('PhotometricInterpretation', type);
-    ifd0.set('RowsPerStrip', image.height);
+    ifd0.set('RowsPerStrip', frame.height);
     ifd0.set('PlanarConfiguration', 1);
     for (const tag of TiffEncoder.staleLayoutTags) {
       ifd0.set(tag, undefined);
     }
-    if (!image.hasPalette && (nc === 2 || nc === 4)) {
+    if (!frame.hasPalette && (nc === 2 || nc === 4)) {
       ifd0.set('ExtraSamples', 2);
     }
-    ifd0.set('StripByteCounts', image.byteLength);
-    // The pixel data is written straight from the image, without a copy.
-    ifd0.set('StripOffsets', new IfdUndefinedValue(image.toUint8Array()));
+    ifd0.set('StripByteCounts', frame.byteLength);
+    ifd0.set('StripOffsets', new IfdUndefinedValue(frame.toUint8Array()));
 
-    if (image.hasPalette) {
-      const p = image.palette!;
-      // Only support RGB palettes
+    if (frame.hasPalette) {
+      const p = frame.palette!;
       const numCh = 3;
       const numC = p.numColors;
       const colorMap = new Uint16Array(numC * numCh);
@@ -118,11 +150,7 @@ export class TiffEncoder implements Encoder {
       ifd0.set('ColorMap', colorMap);
     }
 
-    const out = new OutputBuffer({ size: image.byteLength + 0x2000 });
-
-    exif.write(out);
-
-    return out.getBytes();
+    return frame.byteLength;
   }
 
   /**
@@ -135,6 +163,9 @@ export class TiffEncoder implements Encoder {
     'TileLength',
     'TileOffsets',
     'TileByteCounts',
+    'SubfileType',
+    'OldSubfileType',
+    'PageNumber',
     'ExtraSamples',
     'ColorMap',
     'Predictor',
