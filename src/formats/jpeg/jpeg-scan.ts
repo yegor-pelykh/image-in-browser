@@ -546,6 +546,20 @@ export class JpegScan {
   }
 
   /**
+   * Reads the correction bit of a nonzero AC coefficient and, when it is set,
+   * adds it to the magnitude, away from zero, so a negative coefficient
+   * becomes more negative (ITU T.81 G.1.2.3, libjpeg's decode_mcu_AC_refine).
+   * @param {Int16Array} zz - The DCT coefficients.
+   * @param {number} z - The coefficient index.
+   */
+  private refineAC(zz: Int16Array, z: number): void {
+    const p1 = 1 << this._successive;
+    if (this.readBit()! !== 0 && (zz[z] & p1) === 0) {
+      zz[z] += zz[z] >= 0 ? p1 : -p1;
+    }
+  }
+
+  /**
    * Decodes the successive AC coefficients of a progressive JPEG component.
    * @param {JpegComponent} component - The JPEG component.
    * @param {Int16Array} zz - The DCT coefficients.
@@ -596,7 +610,7 @@ export class JpegScan {
         case 2: {
           // Skipping r zero items
           if (zz[z] !== 0) {
-            zz[z] += this.readBit()! << this._successive;
+            this.refineAC(zz, z);
           } else {
             r--;
             if (r === 0) {
@@ -608,7 +622,7 @@ export class JpegScan {
         case 3: {
           // Set value for a zero item
           if (zz[z] !== 0) {
-            zz[z] += this.readBit()! << this._successive;
+            this.refineAC(zz, z);
           } else {
             zz[z] = this._successiveACNextValue << this._successive;
             this._successiveACState = 0;
@@ -618,7 +632,7 @@ export class JpegScan {
         case 4: {
           // Eob
           if (zz[z] !== 0) {
-            zz[z] += this.readBit()! << this._successive;
+            this.refineAC(zz, z);
           }
           break;
         }

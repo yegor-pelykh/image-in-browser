@@ -678,6 +678,36 @@ describe('Format: JPEG', () => {
   });
 
   /**
+   * Progressive AC refinement matches the baseline JPEG coefficients.
+   */
+  test('progressive refinement matches baseline', () => {
+    const baseline = decodeJpg({
+      data: TestUtils.readFromFile(
+        TestFolder.input,
+        TestSection.jpeg,
+        'buck_24.jpg'
+      ),
+    })!;
+    const progressive = decodeJpg({
+      data: TestUtils.readFromFile(
+        TestFolder.input,
+        TestSection.jpeg,
+        'buck_24_progressive.jpg'
+      ),
+    })!;
+    expect(progressive.width).toBe(baseline.width);
+    expect(progressive.height).toBe(baseline.height);
+    for (const p of baseline) {
+      const q = progressive.getPixel(p.x, p.y);
+      expect([q.r, q.g, q.b], `pixel ${p.x},${p.y}`).toEqual([
+        p.r,
+        p.g,
+        p.b,
+      ]);
+    }
+  });
+
+  /**
    * Test that RSTn and TEM markers before EOI are skipped.
    * https://github.com/brendan-duncan/image/issues/805
    */
