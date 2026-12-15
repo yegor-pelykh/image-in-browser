@@ -450,6 +450,7 @@ const _pngRef = new Map<string, [string, number]>([
   ['ycbcr_422_packbits.tif', ['ycbcr_422.png', 3]],
   ['ycbcr_444_packbits.tif', ['ycbcr_444.png', 3]],
   ['ojpeg_multi_strip.tif', ['ojpeg_multi_strip.png', 4]],
+  ['lzw_compat.tif', ['lzw_compat.png', 0]],
 ]);
 
 const _expectedInfo = new Map<string, TiffFileInfo>([

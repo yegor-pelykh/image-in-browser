@@ -1,7 +1,6 @@
 /** @format */
 
 import { InputBuffer } from '../../common/input-buffer.js';
-import { LibError } from '../../error/lib-error.js';
 
 /**
  * Class representing an LZW Decoder.
@@ -31,6 +30,11 @@ export class LzwDecoder {
    * Number of bits to get for the next code.
    */
   private _bitsToGet = 9;
+
+  /**
+   * Whether codes are packed LSB-first using the pre-libtiff-5 layout.
+   */
+  private compat = false;
 
   /**
    * Pointer to the current byte in the data.
@@ -93,15 +97,19 @@ export class LzwDecoder {
    * @param {number} newString - The new string code to add.
    */
   private addString(string: number, newString: number): void {
+    if (this._tableIndex! > LzwDecoder._lzMaxCode) {
+      return;
+    }
     this._table[this._tableIndex!] = newString;
     this._prefix[this._tableIndex!] = string;
     this._tableIndex = this._tableIndex! + 1;
 
-    if (this._tableIndex === 511) {
+    const next = this.compat ? this._tableIndex : this._tableIndex + 1;
+    if (next === 512) {
       this._bitsToGet = 10;
-    } else if (this._tableIndex === 1023) {
+    } else if (next === 1024) {
       this._bitsToGet = 11;
-    } else if (this._tableIndex === 2047) {
+    } else if (next === 2048) {
       this._bitsToGet = 12;
     }
   }
@@ -128,6 +136,20 @@ export class LzwDecoder {
   private getNextCode(): number {
     if (this._bytePointer >= this._dataLength) {
       return 257;
+    }
+
+    if (this.compat) {
+      while (this._nextBits < this._bitsToGet) {
+        if (this._bytePointer >= this._dataLength) {
+          return 257;
+        }
+        this._nextData |= this._data[this._bytePointer++] << this._nextBits;
+        this._nextBits += 8;
+      }
+      const code = this._nextData & LzwDecoder._andTable[this._bitsToGet - 9];
+      this._nextData >>= this._bitsToGet;
+      this._nextBits -= this._bitsToGet;
+      return code;
     }
 
     while (this._nextBits < this._bitsToGet) {
@@ -175,12 +197,13 @@ export class LzwDecoder {
     const outLen = out.length;
     this._outPointer = 0;
     this._data = p.buffer;
-    this._dataLength = this._data.length;
+    this._dataLength = p.end;
     this._bytePointer = p.offset;
 
-    if (this._data[0] === 0x00 && this._data[1] === 0x01) {
-      throw new LibError('Invalid LZW Data');
-    }
+    this.compat =
+      p.length >= 2 &&
+      this._data[this._bytePointer] === 0 &&
+      (this._data[this._bytePointer + 1] & 0x01) !== 0;
 
     this.initializeStringTable();
 
