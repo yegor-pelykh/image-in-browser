@@ -150,11 +150,14 @@ export class PnmDecoder implements Decoder {
   /**
    * Reads a value from the input buffer based on the format.
    * @param {PnmFormat} format The PNM format.
-   * @param {number} _maxValue The maximum value.
+   * @param {number} maxValue The maximum value.
    * @returns {number} The read value.
    */
-  private readValue(format: PnmFormat, _maxValue: number): number {
+  private readValue(format: PnmFormat, maxValue: number): number {
     if (format === PnmFormat.pgm5 || format === PnmFormat.ppm6) {
+      if (maxValue > 255) {
+        return (this.input!.read() << 8) | this.input!.read();
+      }
       return this.input!.read();
     }
     return this.parseNextInt();

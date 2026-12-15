@@ -5,6 +5,7 @@ import {
   decodeImage,
   encodePng,
   findFormatForData,
+  Format,
   ImageFormat,
   PnmDecoder,
 } from '../../src';
@@ -82,5 +83,50 @@ describe('Format: PNM', () => {
       expect(image.width).toBe(4);
       expect(image.height).toBe(4);
     }
+  });
+
+  /**
+   * Binary PGM/PPM samples are 2 bytes, most significant first, when the
+   * maxval is greater than 255.
+   */
+  test('pnm 16-bit P5', () => {
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode('P5\n2 1\n65535\n'),
+      0x12,
+      0x34,
+      0xff,
+      0x01,
+    ]);
+    const image = new PnmDecoder().decode({ bytes })!;
+    expect(image.format).toBe(Format.uint16);
+    expect(image.getPixel(0, 0).r).toBe(0x1234);
+    expect(image.getPixel(1, 0).r).toBe(0xff01);
+  });
+
+  /**
+   * Verifies 16-bit binary PPM samples use two big-endian bytes per channel.
+   */
+  test('pnm 16-bit P6', () => {
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode('P6\n2 1\n65535\n'),
+      0x12,
+      0x34,
+      0xab,
+      0xcd,
+      0xff,
+      0xff,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x80,
+      0x00,
+    ]);
+    const image = new PnmDecoder().decode({ bytes })!;
+    expect(image.format).toBe(Format.uint16);
+    const p0 = image.getPixel(0, 0);
+    expect([p0.r, p0.g, p0.b]).toEqual([0x1234, 0xabcd, 0xffff]);
+    const p1 = image.getPixel(1, 0);
+    expect([p1.r, p1.g, p1.b]).toEqual([0x0000, 0x0100, 0x8000]);
   });
 });
