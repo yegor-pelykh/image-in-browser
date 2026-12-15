@@ -146,16 +146,22 @@ export class BmpEncoder implements Encoder {
       bpp = 16;
     }
 
+    const masks =
+      bpp === 16
+        ? [0x0f00, 0x00f0, 0x000f, 0xf000]
+        : bpp === 32
+          ? [0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000]
+          : undefined;
     const compression =
-      bpp > 8 ? BmpCompressionMode.bitfields : BmpCompressionMode.none;
+      masks === undefined
+        ? BmpCompressionMode.none
+        : BmpCompressionMode.bitfields;
 
     const imageStride = image.rowStride;
     const fileStride = Math.trunc((image.width * bpp + 31) / 32) * 4;
     const rowPaddingSize = fileStride - imageStride;
     const rowPadding =
-      rowPaddingSize > 0
-        ? new Uint8Array(rowPaddingSize).fill(0xff)
-        : undefined;
+      rowPaddingSize > 0 ? new Uint8Array(rowPaddingSize).fill(0) : undefined;
     const implicitPaletteSize = bpp >= 1 && bpp <= 8 ? 1 << bpp : 0;
     const imageFileSize = fileStride * image.height;
     const headerInfoSize = bpp > 8 ? 124 : 40;
@@ -197,19 +203,9 @@ export class BmpEncoder implements Encoder {
     out.writeUint32(bpp === 8 ? 255 : 0);
 
     if (bpp > 8) {
-      const blueMask = bpp === 16 ? 0xf : 0xff;
-      const greenMask = bpp === 16 ? 0xf0 : 0xff00;
-      const redMask = bpp === 16 ? 0xf00 : 0xff0000;
-      const alphaMask = bpp === 16 ? 0xf000 : 0xff000000;
-
-      // redMask
-      out.writeUint32(redMask);
-      // greenMask
-      out.writeUint32(greenMask);
-      // blueMask
-      out.writeUint32(blueMask);
-      // alphaMask
-      out.writeUint32(alphaMask);
+      for (const mask of masks ?? [0, 0, 0, 0]) {
+        out.writeUint32(mask);
+      }
       // CSType
       out.writeUint32(sRgb);
       // endpoints.red.x

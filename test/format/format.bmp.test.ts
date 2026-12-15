@@ -149,4 +149,68 @@ describe('Format: BMP', () => {
     const dec = new BmpDecoder();
     expect(dec.isValidFile(notBmp)).toBe(false);
   });
+
+  /**
+   * Encodes a 2x2 RGB image and verifies BI_RGB layout with padded BGR rows.
+   */
+  test('encodes 24-bit RGB as BI_RGB with padded BGR rows', () => {
+    const image = new MemoryImage({ width: 2, height: 2 });
+    image.setPixelRgb(0, 0, 1, 2, 3);
+    image.setPixelRgb(1, 0, 4, 5, 6);
+    image.setPixelRgb(0, 1, 7, 8, 9);
+    image.setPixelRgb(1, 1, 10, 11, 12);
+    const bmp = encodeBmp({ image: image });
+    const header = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+    expect(header.getUint16(28, true)).toBe(24);
+    expect(header.getUint32(30, true)).toBe(0);
+    expect(Array.from(bmp.subarray(54, 70))).toEqual(
+      new Array<number>(16).fill(0)
+    );
+
+    const offset = header.getUint32(10, true);
+    expect(header.getInt32(22, true)).toBe(2);
+    expect(header.getUint32(34, true)).toBe(16);
+    expect(bmp.length).toBe(offset + 16);
+    expect(Array.from(bmp.subarray(offset, offset + 8))).toEqual([
+      9, 8, 7, 12, 11, 10, 0, 0,
+    ]);
+    expect(Array.from(bmp.subarray(offset + 8, offset + 16))).toEqual([
+      3, 2, 1, 6, 5, 4, 0, 0,
+    ]);
+  });
+
+  /**
+   * Encodes a 32-bit RGBA image and verifies bitfield masks and alpha.
+   */
+  test('encodes 32-bit RGBA with bitfields and alpha', () => {
+    const image = new MemoryImage({ width: 1, height: 1, numChannels: 4 });
+    image.setPixelRgba(0, 0, 12, 34, 56, 78);
+    const bmp = encodeBmp({ image: image });
+    const header = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+    expect(header.getUint16(28, true)).toBe(32);
+    expect(header.getUint32(30, true)).toBe(3);
+    expect(header.getUint32(66, true)).toBe(0xff000000);
+    ImageTestUtils.testImageEquals(image, decodeBmp({ data: bmp })!);
+  });
+
+  /**
+   * Round-trips an 8-bit grayscale image and verifies BI_RGB output.
+   */
+  test('8-bit grayscale round trip', () => {
+    const img = new MemoryImage({ width: 4, height: 2, numChannels: 1 });
+    for (const p of img) {
+      p.r = p.x * 60 + p.y;
+    }
+    const original = img.clone();
+    const bmp = encodeBmp({ image: img });
+    const header = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+    expect(header.getUint16(28, true)).toBe(8);
+    expect(header.getUint32(30, true)).toBe(0);
+    const back = decodeBmp({ data: bmp })!;
+    ImageTestUtils.testImageEquals(img, original);
+    for (const p of back) {
+      const v = p.x * 60 + p.y;
+      expect([p.r, p.g, p.b]).toEqual([v, v, v]);
+    }
+  });
 });
