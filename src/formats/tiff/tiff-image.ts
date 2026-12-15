@@ -8,6 +8,7 @@ import { BitUtils } from '../../common/bit-utils.js';
 import { Float16 } from '../../common/float16.js';
 import { InputBuffer } from '../../common/input-buffer.js';
 import { MathUtils } from '../../common/math-utils.js';
+import { OutputBuffer } from '../../common/output-buffer.js';
 import { LibError } from '../../error/lib-error.js';
 import { ExifTagNameToID } from '../../exif/exif-tag.js';
 import { IfdValueType, IfdValueTypeSize } from '../../exif/ifd-value-type.js';
@@ -1475,6 +1476,26 @@ export class TiffImage {
       }
     }
 
+    if (this._compression === TiffCompression.oldJpeg) {
+      const stream = this.oldJpegStream(p);
+      if (stream !== undefined) {
+        const jpeg = new JpegDecoder(this._width * this._height).decode({
+          bytes: stream,
+        });
+        if (jpeg !== undefined) {
+          this.jpegToImage(
+            jpeg,
+            image,
+            0,
+            0,
+            Math.min(this._width, jpeg.width),
+            Math.min(this._height, jpeg.height)
+          );
+        }
+        return image;
+      }
+    }
+
     for (let tileY = 0, ti = 0; tileY < this._tilesY; ++tileY) {
       for (let tileX = 0; tileX < this._tilesX; ++tileX, ++ti) {
         this.decodeTile(p, image, tileX, tileY);
@@ -1482,6 +1503,125 @@ export class TiffImage {
     }
 
     return image;
+  }
+
+  /**
+   * Old-style JPEG (TIFF Technical Note #2) can keep the JPEG header at
+   * JPEGInterchangeFormat and split one scan across the strips, the first
+   * strip starting with the SOS marker. Joins them into one JPEG stream, with
+   * a restart marker between strips as libtiff does. Returns undefined when
+   * the file isn't laid out that way.
+   *
+   * @param {InputBuffer<Uint8Array>} p - The input buffer containing the TIFF image data.
+   * @returns {Uint8Array | undefined} The joined JPEG stream, or undefined.
+   */
+  private oldJpegStream(p: InputBuffer<Uint8Array>): Uint8Array | undefined {
+    const headerOffset = this.readTag(
+      ExifTagNameToID.get('JPEGInterchangeFormat')!
+    );
+    const headerLength = this.readTag(
+      ExifTagNameToID.get('JPEGInterchangeFormatLength')!
+    );
+    const offsets = this._tileOffsets;
+    const counts = this._tileByteCounts;
+    const bytes = p.buffer;
+    if (
+      this._tiled ||
+      headerOffset <= 0 ||
+      headerLength < 4 ||
+      headerOffset + headerLength > bytes.length ||
+      offsets === undefined ||
+      counts === undefined ||
+      offsets.length === 0 ||
+      counts.length < offsets.length
+    ) {
+      return undefined;
+    }
+
+    const headerEnd = headerOffset + headerLength;
+    if (bytes[headerOffset] !== 0xff || bytes[headerOffset + 1] !== 0xd8) {
+      return undefined;
+    }
+
+    let pos = headerOffset + 2;
+    let hMax = 1;
+    let vMax = 1;
+    let hasDri = false;
+    while (pos + 4 <= headerEnd && bytes[pos] === 0xff) {
+      const marker = bytes[pos + 1];
+      if (marker === 0xd9) {
+        break;
+      }
+      if (marker === 0xda) {
+        return Uint8Array.from(bytes.subarray(headerOffset, headerEnd));
+      }
+      const length = (bytes[pos + 2] << 8) | bytes[pos + 3];
+      if (length < 2 || pos + 2 + length > headerEnd) {
+        return undefined;
+      }
+      if (marker === 0xdd) {
+        hasDri = true;
+      } else if (marker >= 0xc0 && marker <= 0xc2 && length >= 8) {
+        const numComponents = bytes[pos + 9];
+        for (let i = 0; i < numComponents; ++i) {
+          const c = pos + 10 + i * 3;
+          if (c + 2 >= pos + 2 + length) {
+            break;
+          }
+          hMax = Math.max(hMax, bytes[c + 1] >> 4);
+          vMax = Math.max(vMax, bytes[c + 1] & 0xf);
+        }
+      }
+      pos += 2 + length;
+    }
+
+    const numStrips = offsets.length;
+    for (let i = 0; i < numStrips; ++i) {
+      if (offsets[i] + counts[i] > bytes.length || counts[i] < 2) {
+        return undefined;
+      }
+    }
+    if (bytes[offsets[0]] !== 0xff || bytes[offsets[0] + 1] !== 0xda) {
+      return undefined;
+    }
+
+    let restartInterval = 0;
+    if (numStrips > 1 && !hasDri) {
+      const mcuWidth = 8 * hMax;
+      const mcuHeight = 8 * vMax;
+      if (this._tileHeight % mcuHeight !== 0) {
+        return undefined;
+      }
+      restartInterval =
+        Math.trunc((this._width + mcuWidth - 1) / mcuWidth) *
+        Math.trunc(this._tileHeight / mcuHeight);
+      if (restartInterval === 0 || restartInterval > 0xffff) {
+        return undefined;
+      }
+    }
+
+    const out = new OutputBuffer();
+    out.writeBytes(bytes.subarray(headerOffset, pos));
+    if (restartInterval !== 0) {
+      out.writeBytes(
+        new Uint8Array([
+          0xff,
+          0xdd,
+          0,
+          4,
+          restartInterval >> 8,
+          restartInterval & 0xff,
+        ])
+      );
+    }
+    for (let i = 0; i < numStrips; ++i) {
+      if (i > 0 && restartInterval !== 0) {
+        out.writeBytes(new Uint8Array([0xff, 0xd0 + ((i - 1) & 7)]));
+      }
+      out.writeBytes(bytes.subarray(offsets[i], offsets[i] + counts[i]));
+    }
+    out.writeBytes(new Uint8Array([0xff, 0xd9]));
+    return out.getBytes();
   }
 
   /**
