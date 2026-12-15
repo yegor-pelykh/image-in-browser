@@ -716,8 +716,8 @@ export class NeuralQuantizer implements Quantizer {
     this._cacheKeys.fill(0, 0, this._cacheKeys.length);
     this._map = new Int32Array(this._netSize * 4);
     for (let i = 0; i < this._netSize; ++i) {
-      for (let c = 0; c < 3; ++c) {
-        this._map[i * 4 + c] = Math.trunc(this._palette.get(i, c));
+      for (let c = 0; c < 4; ++c) {
+        this._map[i * 4 + c] = Math.trunc(this._paletteInternal.get(i, c));
       }
     }
   }
