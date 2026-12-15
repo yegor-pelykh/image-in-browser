@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   decodeJpg,
+  decodePng,
   decodeTiff,
   encodePng,
   encodeTiff,
@@ -12,6 +13,7 @@ import {
   TiffImageType,
   TiffPhotometricType,
 } from '../../src';
+import { expectImagesClose } from '../_utils/test-helpers';
 import { TestFolder } from '../_utils/test-folder';
 import { TestSection } from '../_utils/test-section';
 import { TestUtils } from '../_utils/test-utils';
@@ -336,6 +338,18 @@ describe('Format: TIFF', () => {
       expect(image.width).not.toBe(0);
       expect(image.height).not.toBe(0);
 
+      const pngRef = _pngRef.get(file.nameExt);
+      if (pngRef !== undefined) {
+        const refImage = decodePng({
+          data: TestUtils.readFromFile(
+            TestFolder.input,
+            TestSection.tiff,
+            pngRef[0]
+          ),
+        })!;
+        expectImagesClose(refImage, image, pngRef[1]);
+      }
+
       const i0 = image;
       const i1 = i0.isHdrFormat
         ? i0.convert({
@@ -428,6 +442,14 @@ describe('Format: TIFF', () => {
     expect(image.frames[2].width).toBe(image2.width);
   });
 });
+
+const _pngRef = new Map<string, [string, number]>([
+  ['packbits_partial_strip.tif', ['packbits_partial_strip.png', 0]],
+  ['ycbcr_420_raw.tif', ['ycbcr_420.png', 3]],
+  ['ycbcr_420_packbits.tif', ['ycbcr_420.png', 3]],
+  ['ycbcr_422_packbits.tif', ['ycbcr_422.png', 3]],
+  ['ycbcr_444_packbits.tif', ['ycbcr_444.png', 3]],
+]);
 
 const _expectedInfo = new Map<string, TiffFileInfo>([
   [

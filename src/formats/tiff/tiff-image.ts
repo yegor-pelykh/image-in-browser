@@ -7,6 +7,7 @@ import { ArrayUtils } from '../../common/array-utils.js';
 import { BitUtils } from '../../common/bit-utils.js';
 import { Float16 } from '../../common/float16.js';
 import { InputBuffer } from '../../common/input-buffer.js';
+import { MathUtils } from '../../common/math-utils.js';
 import { LibError } from '../../error/lib-error.js';
 import { ExifTagNameToID } from '../../exif/exif-tag.js';
 import { IfdValueType, IfdValueTypeSize } from '../../exif/ifd-value-type.js';
@@ -195,6 +196,16 @@ export class TiffImage {
   public get chromaSubV(): number {
     return this._chromaSubV;
   }
+
+  /**
+   * YCbCr to RGB conversion: ReferenceBlackWhite and luma coefficients.
+   */
+  private readonly yCbCrRef: number[] = [0, 255, 128, 255, 128, 255];
+
+  /**
+   * Luma coefficients used to convert YCbCr to RGB.
+   */
+  private readonly yCbCrLuma: number[] = [0.299, 0.587, 0.114];
 
   /**
    * Indicates if the image is tiled.
@@ -598,26 +609,54 @@ export class TiffImage {
         break;
       case TiffPhotometricType.yCbCr:
         if (
-          this._compression === TiffCompression.jpeg &&
+          (this._compression === TiffCompression.jpeg ||
+            this._compression === TiffCompression.oldJpeg) &&
           this._bitsPerSample === 8 &&
           this._samplesPerPixel === 3
         ) {
           this._imageType = TiffImageType.rgb;
         } else {
-          if (this.hasTag(ExifTagNameToID.get('YCbCrSubSampling')!)) {
-            const s = ExifTagNameToID.get('YCbCrSubSampling')!;
-            const v = this._tags.get(s)!.read()!;
-            this._chromaSubH = v.toInt();
-            this._chromaSubV = v.toInt(1);
-          } else {
-            this._chromaSubH = 2;
-            this._chromaSubV = 2;
+          this._chromaSubH = 2;
+          this._chromaSubV = 2;
+          const subTag = this._tags
+            .get(ExifTagNameToID.get('YCbCrSubSampling')!)
+            ?.read();
+          if (subTag !== undefined && subTag.length >= 2) {
+            this._chromaSubH = subTag.toInt();
+            this._chromaSubV = subTag.toInt(1);
+          }
+          const refTag = this._tags
+            .get(ExifTagNameToID.get('ReferenceBlackWhite')!)
+            ?.read();
+          if (refTag !== undefined && refTag.length >= 6) {
+            for (let i = 0; i < 6; ++i) {
+              this.yCbCrRef[i] = refTag.toDouble(i);
+            }
+          }
+          const lumaTag = this._tags
+            .get(ExifTagNameToID.get('YCbCrCoefficients')!)
+            ?.read();
+          if (lumaTag !== undefined && lumaTag.length >= 3) {
+            for (let i = 0; i < 3; ++i) {
+              this.yCbCrLuma[i] = lumaTag.toDouble(i);
+            }
           }
 
-          if (this._chromaSubH * this._chromaSubV === 1) {
-            this._imageType = TiffImageType.generic;
-          } else if (this._bitsPerSample === 8 && this._samplesPerPixel === 3) {
+          const validSub =
+            (this._chromaSubH === 1 ||
+              this._chromaSubH === 2 ||
+              this._chromaSubH === 4) &&
+            (this._chromaSubV === 1 ||
+              this._chromaSubV === 2 ||
+              this._chromaSubV === 4);
+          if (
+            this._bitsPerSample === 8 &&
+            this._samplesPerPixel === 3 &&
+            validSub
+          ) {
             this._imageType = TiffImageType.yCbCrSub;
+          } else if (this._chromaSubH * this._chromaSubV === 1) {
+            this._imageType = TiffImageType.generic;
           }
         }
         break;
@@ -706,7 +745,11 @@ export class TiffImage {
       byteData = new InputBuffer<Uint8Array>({
         buffer: new Uint8Array(this._tileWidth * this._tileHeight),
       });
-      this.decodePackBits(p, bytesInThisTile, byteData.buffer);
+      this.decodePackBits(
+        InputBuffer.from(p, 0, byteCount),
+        bytesInThisTile,
+        byteData.buffer
+      );
     } else if (this._compression === TiffCompression.lzw) {
       byteData = new InputBuffer<Uint8Array>({
         buffer: new Uint8Array(this._tileWidth * this._tileHeight),
@@ -831,6 +874,10 @@ export class TiffImage {
       this.decodeBilevelTile(p, image, tileX, tileY);
       return;
     }
+    if (this._imageType === TiffImageType.yCbCrSub) {
+      this.decodeYCbCrSubTile(p, image, tileX, tileY);
+      return;
+    }
 
     const tileIndex = tileY * this._tilesX + tileX;
     p.offset = this._tileOffsets![tileIndex];
@@ -839,13 +886,10 @@ export class TiffImage {
     const outY = tileY * this._tileHeight;
 
     const byteCount = this._tileByteCounts![tileIndex];
-    let bytesInThisTile =
-      this._tileWidth * this._tileHeight * this._samplesPerPixel;
-    if (this._bitsPerSample === 16) {
-      bytesInThisTile *= 2;
-    } else if (this._bitsPerSample === 32) {
-      bytesInThisTile *= 4;
-    }
+    const rows = this.rowsInTile(outY);
+    const sampleBytes = (this._bitsPerSample + 7) >> 3;
+    const bytesInThisTile =
+      this._tileWidth * rows * this._samplesPerPixel * sampleBytes;
 
     let byteData: InputBuffer<Uint8Array> | undefined = undefined;
     if (
@@ -869,7 +913,7 @@ export class TiffImage {
         // Horizontal Differencing Predictor
         if (this._predictor === 2) {
           let count = 0;
-          for (let j = 0; j < this._tileHeight; j++) {
+          for (let j = 0; j < rows; j++) {
             count = this._samplesPerPixel * (j * this._tileWidth + 1);
             const len = this._tileWidth * this._samplesPerPixel;
             for (let i = this._samplesPerPixel; i < len; i++) {
@@ -885,21 +929,18 @@ export class TiffImage {
         byteData = new InputBuffer<Uint8Array>({
           buffer: new Uint8Array(bytesInThisTile),
         });
-        this.decodePackBits(p, bytesInThisTile, byteData.buffer);
+        this.decodePackBits(
+          InputBuffer.from(p, 0, byteCount),
+          bytesInThisTile,
+          byteData.buffer
+        );
       } else if (
         this._compression === TiffCompression.deflate ||
         this._compression === TiffCompression.zip
       ) {
         const data = p.toUint8Array(0, byteCount);
-        const sampleBytes =
-          this._bitsPerSample < 8 ? 1 : (this._bitsPerSample + 7) >> 3;
-        const maxBytes =
-          this._tileWidth *
-          this._tileHeight *
-          this._samplesPerPixel *
-          sampleBytes;
         byteData = new InputBuffer<Uint8Array>({
-          buffer: inflate(data, maxBytes),
+          buffer: inflate(data, bytesInThisTile),
         });
       } else if (
         this._compression === TiffCompression.oldJpeg ||
@@ -1213,7 +1254,124 @@ export class TiffImage {
   }
 
   /**
-   * Decodes PackBits encoded data.
+   * Returns the number of rows stored in the tile or strip starting at row
+   * **outY**. Tiles are always full size, but the last strip holds only the
+   * rows left.
+   *
+   * @param {number} outY - The starting row of the tile or strip.
+   * @returns {number} The number of rows stored in the tile or strip.
+   */
+  private rowsInTile(outY: number): number {
+    return this._tiled
+      ? this._tileHeight
+      : Math.min(this._tileHeight, this._height - outY);
+  }
+
+  /**
+   * Decodes a tile or strip of 8-bit YCbCr data, stored as data units of
+   * chromaSubH x chromaSubV luma samples followed by one Cb and one Cr.
+   *
+   * @param {InputBuffer<Uint8Array>} p - The input buffer containing the encoded tile data.
+   * @param {MemoryImage} image - The image object where the decoded tile data will be written.
+   * @param {number} tileX - The x-coordinate of the tile in the image.
+   * @param {number} tileY - The y-coordinate of the tile in the image.
+   * @throws {LibError} Throws an error if the compression type is unsupported.
+   */
+  private decodeYCbCrSubTile(
+    p: InputBuffer<Uint8Array>,
+    image: MemoryImage,
+    tileX: number,
+    tileY: number
+  ): void {
+    const tileIndex = tileY * this._tilesX + tileX;
+    p.offset = this._tileOffsets![tileIndex];
+    const src = InputBuffer.from(p, 0, this._tileByteCounts![tileIndex]);
+
+    const outX = tileX * this._tileWidth;
+    const outY = tileY * this._tileHeight;
+    const subH = this._chromaSubH;
+    const subV = this._chromaSubV;
+    const blocksX = Math.trunc((this._tileWidth + subH - 1) / subH);
+    const blocksY = Math.trunc((this.rowsInTile(outY) + subV - 1) / subV);
+    const unitSize = subH * subV + 2;
+    const size = blocksX * blocksY * unitSize;
+
+    let data: Uint8Array = new Uint8Array();
+    if (this._compression === TiffCompression.none) {
+      data = src.toUint8Array(0, Math.min(size, src.length));
+    } else if (this._compression === TiffCompression.lzw) {
+      data = new Uint8Array(size);
+      try {
+        new LzwDecoder().decode(src, data);
+      } catch (_) {
+        // ignore
+      }
+    } else if (this._compression === TiffCompression.packBits) {
+      data = new Uint8Array(size);
+      this.decodePackBits(src, size, data);
+    } else if (
+      this._compression === TiffCompression.deflate ||
+      this._compression === TiffCompression.zip
+    ) {
+      data = inflate(src.toUint8Array(), size);
+    } else {
+      throw new LibError(`Unsupported Compression Type: ${this._compression}`);
+    }
+
+    const ref = this.yCbCrRef;
+    const yBlack = ref[0];
+    const cbBlack = ref[2];
+    const crBlack = ref[4];
+    const yRange = ref[1] - ref[0];
+    const cbRange = ref[3] - ref[2];
+    const crRange = ref[5] - ref[4];
+    const yScale = 255 / (yRange !== 0 ? yRange : 1);
+    const cbScale = 127 / (cbRange !== 0 ? cbRange : 1);
+    const crScale = 127 / (crRange !== 0 ? crRange : 1);
+    const lumaRed = this.yCbCrLuma[0];
+    const lumaGreen = this.yCbCrLuma[1];
+    const lumaBlue = this.yCbCrLuma[2];
+    const crToR = 2 - 2 * lumaRed;
+    const cbToB = 2 - 2 * lumaBlue;
+    const cbToG = (lumaBlue * cbToB) / lumaGreen;
+    const crToG = (lumaRed * crToR) / lumaGreen;
+
+    const dataSize = data.length;
+    let di = 0;
+    for (let by = 0; by < blocksY; ++by) {
+      for (let bx = 0; bx < blocksX; ++bx, di += unitSize) {
+        if (di + unitSize > dataSize) {
+          return;
+        }
+        const cb = (data[di + unitSize - 2] - cbBlack) * cbScale;
+        const cr = (data[di + unitSize - 1] - crBlack) * crScale;
+        const dr = crToR * cr;
+        const dg = cbToG * cb + crToG * cr;
+        const db = cbToB * cb;
+        for (let j = 0, yi = di; j < subV; ++j) {
+          const py = outY + by * subV + j;
+          for (let i = 0; i < subH; ++i, ++yi) {
+            const px = outX + bx * subH + i;
+            if (px >= this._width || py >= this._height) {
+              continue;
+            }
+            const lum = (data[yi] - yBlack) * yScale;
+            image.setPixelRgb(
+              px,
+              py,
+              MathUtils.clamp(Math.round(lum + dr), 0, 255),
+              MathUtils.clamp(Math.round(lum - dg), 0, 255),
+              MathUtils.clamp(Math.round(lum + db), 0, 255)
+            );
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Decodes PackBits data into **dst**, until **arraySize** bytes are written
+   * or **data** runs out.
    *
    * @param {InputBuffer<Uint8Array>} data - The input buffer containing the PackBits encoded data.
    * @param {number} arraySize - The size of the destination array.
@@ -1224,25 +1382,30 @@ export class TiffImage {
     arraySize: number,
     dst: Uint8Array
   ): void {
+    const srcSize = data.length;
+    const dstSize = Math.min(arraySize, dst.length);
     let srcCount = 0;
     let dstCount = 0;
 
-    while (dstCount < arraySize) {
+    while (dstCount < dstSize && srcCount < srcSize) {
       const b = BitUtils.uint8ToInt8(data.get(srcCount++));
-      if (b >= 0 && b <= 127) {
-        // literal run packet
-        for (let i = 0; i < b + 1; ++i) {
+      if (b >= 0) {
+        const n = Math.min(
+          b + 1,
+          Math.min(dstSize - dstCount, srcSize - srcCount)
+        );
+        for (let i = 0; i < n; ++i) {
           dst[dstCount++] = data.get(srcCount++);
         }
-      } else if (b <= -1 && b >= -127) {
-        // 2 byte encoded run packet
+      } else if (b !== -128) {
+        if (srcCount >= srcSize) {
+          break;
+        }
         const repeat = data.get(srcCount++);
-        for (let i = 0; i < -b + 1; ++i) {
+        const n = Math.min(-b + 1, dstSize - dstCount);
+        for (let i = 0; i < n; ++i) {
           dst[dstCount++] = repeat;
         }
-      } else {
-        // no-op packet. Do nothing
-        srcCount++;
       }
     }
   }
