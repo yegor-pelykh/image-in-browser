@@ -142,7 +142,11 @@ export function buildHuffmanCodeLengths(
     let nextNode = syms.length;
 
     const pq = ArrayUtils.generate(syms.length, (k) => k);
-    pq.sort((x, y) => nodeFreq[x] - nodeFreq[y]);
+    pq.sort((x, y) => {
+      let order = nodeFreq[x] - nodeFreq[y];
+      if (order === 0) order = x - y;
+      return order;
+    });
 
     while (pq.length > 1) {
       const x = pq.shift()!;
