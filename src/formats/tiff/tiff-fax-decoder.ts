@@ -629,9 +629,9 @@ export class TiffFaxDecoder {
     this._fillOrder = opt.fillOrder;
     this._width = opt.width;
     this._height = opt.height;
-    this._prevChangingElements = new Array<number>(this._width);
+    this._prevChangingElements = new Array<number>(this._width + 2);
     this._prevChangingElements.fill(0);
-    this._currChangingElements = new Array<number>(this._width);
+    this._currChangingElements = new Array<number>(this._width + 2);
     this._currChangingElements.fill(0);
   }
 
