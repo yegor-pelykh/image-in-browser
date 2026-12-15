@@ -26,6 +26,40 @@ import { ImageTestUtils } from '../_utils/image-test-utils';
  */
 describe('Format: GIF', () => {
   /**
+   * Verifies encoding images with non-uint8 formats.
+   */
+  test('encode non-uint8 images', () => {
+    for (const format of [Format.uint16, Format.float32]) {
+      for (const numChannels of [1, 3, 4]) {
+        const src = new MemoryImage({
+          width: 4,
+          height: 4,
+          numChannels: numChannels,
+          format: format,
+        });
+        for (const p of src) {
+          for (let c = 0; c < numChannels; ++c) {
+            p.setChannel(
+              c,
+              (src.maxChannelValue * (c + 1)) / (numChannels + 1)
+            );
+          }
+        }
+        const decoded = decodeGif({ data: encodeGif({ image: src }) })!;
+        expect(decoded.width, `${format} ${numChannels}`).toBe(4);
+        expect(decoded.height, `${format} ${numChannels}`).toBe(4);
+        const expected = src.convert({ format: Format.uint8 });
+        const a = decoded.getPixel(2, 2);
+        const e = expected.getPixel(2, 2);
+        expect(
+          Math.abs(a.r - e.r),
+          `${format} ${numChannels}`
+        ).toBeLessThanOrEqual(8);
+      }
+    }
+  });
+
+  /**
    * Decodes bounce.gif, re-encodes as GIF, and extracts each frame as PNG.
    */
   test('bounce', () => {

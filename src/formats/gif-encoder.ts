@@ -3,6 +3,7 @@
 import { NeuralQuantizer } from '../image/neural-quantizer.js';
 import { OutputBuffer } from '../common/output-buffer.js';
 import { StringUtils } from '../common/string-utils.js';
+import { Format } from '../color/format.js';
 import { Encoder, EncoderEncodeOptions } from './encoder.js';
 import { QuantizerType } from '../image/quantizer-type.js';
 import { MemoryImage } from '../image/image.js';
@@ -665,37 +666,42 @@ export class GifEncoder implements Encoder {
    * @param {number} [duration] - Optional duration of the frame in 1/100 sec.
    */
   public addFrame(image: MemoryImage, duration?: number): void {
+    let frame = image;
+    if (!frame.hasPalette && frame.format !== Format.uint8) {
+      frame = frame.convert({ format: Format.uint8, skipAnimation: true });
+    }
+
     if (this._outputBuffer === undefined) {
       this._outputBuffer = new OutputBuffer();
 
-      if (!image.hasPalette) {
+      if (!frame.hasPalette) {
         if (this._quantizerType === QuantizerType.neural) {
           this._lastColorMap = new NeuralQuantizer(
-            image,
+            frame,
             this._numColors,
             this._samplingFactor
           );
         } else if (this._quantizerType === QuantizerType.octree) {
-          this._lastColorMap = new OctreeQuantizer(image, this._numColors);
+          this._lastColorMap = new OctreeQuantizer(frame, this._numColors);
         } else {
           this._lastColorMap = new BinaryQuantizer();
         }
 
         this._lastImage = Filter.ditherImage({
-          image: image,
+          image: frame,
           quantizer: this._lastColorMap,
           kernel: this._dither,
           scanOrder: this.scanOrder,
           strength: this._ditherStrength,
         });
       } else {
-        this._lastImage = image;
+        this._lastImage = frame;
       }
 
       this._lastImageDuration = duration;
 
-      this._width = image.width;
-      this._height = image.height;
+      this._width = frame.width;
+      this._height = frame.height;
       return;
     }
 
@@ -709,28 +715,28 @@ export class GifEncoder implements Encoder {
     this.addImage(this._lastImage!, this._width, this._height);
     this._encodedFrames++;
 
-    if (!image.hasPalette) {
+    if (!frame.hasPalette) {
       if (this._quantizerType === QuantizerType.neural) {
         this._lastColorMap = new NeuralQuantizer(
-          image,
+          frame,
           this._numColors,
           this._samplingFactor
         );
       } else if (this._quantizerType === QuantizerType.octree) {
-        this._lastColorMap = new OctreeQuantizer(image, this._numColors);
+        this._lastColorMap = new OctreeQuantizer(frame, this._numColors);
       } else {
         this._lastColorMap = new BinaryQuantizer();
       }
 
       this._lastImage = Filter.ditherImage({
-        image: image,
+        image: frame,
         quantizer: this._lastColorMap,
         kernel: this._dither,
         scanOrder: this.scanOrder,
         strength: this._ditherStrength,
       });
     } else {
-      this._lastImage = image;
+      this._lastImage = frame;
     }
 
     this._lastImageDuration = duration;
