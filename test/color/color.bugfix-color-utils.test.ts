@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import {
   BinaryQuantizer,
   ColorRgb8,
+  ColorUtils,
   Filter,
   Format,
   MemoryImage,
@@ -80,5 +81,47 @@ describe('Color bug fixes', () => {
     expect(indexed.getPixel(1, 0).a).toBe(128);
     expect(indexed.getPixel(1, 0).r).toBe(10);
     expect(indexed.getPixel(1, 0).b).toBe(30);
+  });
+
+  test('hsvToRgb wraps hue at 360 degrees', () => {
+    const red = [0, 0, 0];
+    ColorUtils.hsvToRgb(0, 1, 1, red);
+
+    for (const h of [360, 720, 1080]) {
+      const rgb = [0, 0, 0];
+      ColorUtils.hsvToRgb(h, 1, 1, rgb);
+      expect(rgb, `hue ${h} should equal hue 0`).toEqual(red);
+    }
+  });
+
+  test('hsvToRgb handles negative, huge and non-finite hues', () => {
+    const red = [0, 0, 0];
+    ColorUtils.hsvToRgb(0, 1, 1, red);
+    const green = [0, 0, 0];
+    ColorUtils.hsvToRgb(120, 1, 1, green);
+
+    const rgb = [0, 0, 0];
+    ColorUtils.hsvToRgb(-240, 1, 1, rgb);
+    expect(rgb).toEqual(green);
+    ColorUtils.hsvToRgb(-1e-20, 1, 1, rgb);
+    expect(rgb).toEqual(red);
+    ColorUtils.hsvToRgb(3.6e8 + 120, 1, 1, rgb);
+    expect(rgb).toEqual(green);
+
+    for (const h of [
+      1e20,
+      -1e20,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NaN,
+    ]) {
+      ColorUtils.hsvToRgb(h, 1, 1, rgb);
+      expect(
+        rgb.every((c) => c >= 0 && c <= 1),
+        `hue ${h}`
+      ).toBe(true);
+    }
+    ColorUtils.hsvToRgb(Number.NaN, 1, 1, rgb);
+    expect(rgb).toEqual(red);
   });
 });

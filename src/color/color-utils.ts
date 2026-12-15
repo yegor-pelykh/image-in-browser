@@ -441,11 +441,15 @@ export abstract class ColorUtils {
       return;
     }
 
-    while (_h < 0) {
+    if (!Number.isFinite(_h)) {
+      _h = 0;
+    }
+    _h %= 360;
+    if (_h < 0) {
       _h += 360;
     }
-    while (_h > 360) {
-      _h -= 360;
+    if (_h >= 360) {
+      _h = 0;
     }
 
     _h /= 60;
