@@ -69,6 +69,11 @@ export class JpegDecoder implements Decoder {
   }
 
   /**
+   * Whether chroma components are upsampled with libjpeg's triangle filter.
+   */
+  private readonly _fancyUpsampling: boolean;
+
+  /**
    * Input buffer for the JPEG data.
    */
   private _input?: InputBuffer<Uint8Array>;
@@ -102,14 +107,17 @@ export class JpegDecoder implements Decoder {
    * decoding: 1, 2, 4 or 8. Decoding at a reduced scale is much faster and
    * uses less memory, so it's a good way to decode a thumbnail. The decoded
    * image is the size of the JPEG divided by {@link scale}, rounded up.
+   * @param {boolean} [fancyUpsampling=true] - Whether to upsample subsampled
+   * chroma with a triangle filter instead of sample replication.
    * @throws {LibError} If {@link scale} is not 1, 2, 4 or 8.
    */
-  constructor(maxPixels?: number, scale = 1) {
+  constructor(maxPixels?: number, scale = 1, fancyUpsampling = true) {
     this._maxPixels = maxPixels ?? defaultMaxPixels;
     if (scale !== 1 && scale !== 2 && scale !== 4 && scale !== 8) {
       throw new LibError('scale must be 1, 2, 4 or 8');
     }
     this._scale = scale;
+    this._fancyUpsampling = fancyUpsampling;
   }
 
   /**
@@ -164,6 +172,7 @@ export class JpegDecoder implements Decoder {
     const jpeg = new JpegData();
     jpeg.maxPixels = this._maxPixels;
     jpeg.scale = this._scale;
+    jpeg.fancyUpsampling = this._fancyUpsampling;
     return jpeg.decodeImage(this._input.buffer);
   }
 
@@ -182,6 +191,7 @@ export class JpegDecoder implements Decoder {
     const jpeg = new JpegData();
     jpeg.maxPixels = this._maxPixels;
     jpeg.scale = this._scale;
+    jpeg.fancyUpsampling = this._fancyUpsampling;
     return jpeg.decodeImage(opt.bytes);
   }
 }

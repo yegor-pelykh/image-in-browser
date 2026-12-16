@@ -114,6 +114,26 @@ export class JpegData {
     this._scale = v;
   }
 
+  /**
+   * Whether chroma components are upsampled with libjpeg's triangle filter.
+   */
+  private _fancyUpsampling = true;
+
+  /**
+   * Gets whether fancy chroma upsampling is enabled.
+   */
+  public get fancyUpsampling(): boolean {
+    return this._fancyUpsampling;
+  }
+
+  /**
+   * Sets whether fancy chroma upsampling is enabled. When false, component
+   * samples are replicated in boxes instead.
+   */
+  public set fancyUpsampling(v: boolean) {
+    this._fancyUpsampling = v;
+  }
+
   private _input!: InputBuffer<Uint8Array>;
   public get input(): InputBuffer<Uint8Array> {
     return this._input;
@@ -724,6 +744,7 @@ export class JpegData {
     const jpeg = new JpegData();
     jpeg.maxPixels = this._maxPixels;
     jpeg.scale = this._scale;
+    jpeg.fancyUpsampling = this._fancyUpsampling;
     jpeg.read(bytes);
     return jpeg.getImage();
   }
