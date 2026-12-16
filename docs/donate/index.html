@@ -213,21 +213,19 @@ h1 em { font-style: italic; color: var(--accent); }
 .note { margin: 9px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
-button, .btn {
+button {
   appearance: none;
   border: 1px solid transparent;
   border-radius: 9px;
   padding: 8px 11px;
+  background: var(--accent);
+  color: #12140f;
   font: 600 12.5px/1.2 var(--sans);
   cursor: pointer;
-  text-decoration: none;
   transition: background .15s ease, border-color .15s ease, color .15s ease, filter .15s ease;
 }
-button { background: var(--accent); color: #12140f; }
 button:hover { filter: brightness(1.07); }
 button.copied { background: var(--green); color: #0d0e0b; }
-.btn.ghost { background: transparent; border-color: var(--line-strong); color: var(--text); }
-.btn.ghost:hover { border-color: var(--accent); color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .pick { border-top: 1px solid var(--line); padding-top: 28px; }
@@ -305,7 +303,7 @@ footer strong { color: var(--text); }
     </section>
 
     <div id="template-warning" class="template" hidden>
-      <strong>Template mode.</strong> Some address or wallet URI fields still contain <code>YOUR_</code>. Replace the addresses in <code>index.html</code>, then run <code>npm run donate:qr</code>.
+      <strong>Template mode.</strong> Some address fields still contain <code>YOUR_</code>. Replace the addresses in <code>index.html</code>, then run <code>npm run donate:qr</code>.
     </div>
 
     <section class="strip" aria-label="What the money goes to">
@@ -366,10 +364,7 @@ const COINS = [
     "tag": "Most common",
     "placeholder": "YOUR_TRC20_ADDRESS",
     "address": "TPTdByy4nWFB9zRxQEqyfQHZFdpX23qjW9",
-    "uri": "",
-    "uriLabel": "",
     "qr": "qr/usdt-trc20.svg",
-    "qrMode": "address",
     "note": "TRC-20 only. Not ERC-20, not BEP-20, not Solana. TRX is welcome at the same address."
   },
   {
@@ -381,10 +376,7 @@ const COINS = [
     "tag": "For larger amounts",
     "placeholder": "YOUR_BTC_ADDRESS",
     "address": "bc1qnu22q5xytxq3l78vm4tsexcnrdkt0avjrkaj5x",
-    "uri": "bitcoin:{address}",
-    "uriLabel": "Open Bitcoin wallet",
     "qr": "qr/btc.svg",
-    "qrMode": "uri",
     "note": "Small amount? USDT on TRON or a cheap chain will cost you less."
   },
   {
@@ -396,10 +388,7 @@ const COINS = [
     "tag": "For Ethereum people",
     "placeholder": "YOUR_EVM_ADDRESS",
     "address": "0x53218b644693AF8fa0c31f5A6df1ACA0DB2E3740",
-    "uri": "ethereum:{address}@8453",
-    "uriLabel": "Open ETH wallet",
     "qr": "qr/evm-base.svg",
-    "qrMode": "address",
     "note": "Pick Base for ETH. Pick USDC on Base for USDC. Mainnet works, but gas hurts."
   },
   {
@@ -411,10 +400,7 @@ const COINS = [
     "tag": "",
     "placeholder": "YOUR_TON_ADDRESS",
     "address": "UQCSfz3BzVbdfzx7_uOJDbcsvNXN4Enz_eqhCwSkT_JbBg4Q",
-    "uri": "ton://transfer/{address}?text=Donation",
-    "uriLabel": "Open TON wallet",
     "qr": "qr/ton.svg",
-    "qrMode": "uri",
     "note": "Cheap and quick, especially if you already live in Telegram."
   },
   {
@@ -426,10 +412,7 @@ const COINS = [
     "tag": "",
     "placeholder": "YOUR_XRP_ADDRESS",
     "address": "rpteDv1F57N3s3QngPdddQ89VRXKQ1kEBa",
-    "uri": "",
-    "uriLabel": "",
     "qr": "qr/xrp.svg",
-    "qrMode": "address",
     "note": "No destination tag needed. If your exchange insists, use 0."
   },
   {
@@ -441,10 +424,7 @@ const COINS = [
     "tag": "",
     "placeholder": "YOUR_SOL_ADDRESS",
     "address": "DWHotA4CKWc3bo4buvreB63LEnWUdQGFRDRCkczTaPr8",
-    "uri": "solana:{address}?label=image-in-browser",
-    "uriLabel": "Open Solana wallet",
     "qr": "qr/sol.svg",
-    "qrMode": "uri",
     "note": "For USDC, choose USDC (SPL) on Solana."
   },
   {
@@ -456,10 +436,7 @@ const COINS = [
     "tag": "Cheapest",
     "placeholder": "YOUR_XLM_ADDRESS",
     "address": "GB6GSOEHYR3XPFGIQQMWQDBYJ2YLJ22IWXUFBIRO2P5Y7YMECIIKTGN4",
-    "uri": "",
-    "uriLabel": "",
     "qr": "qr/xlm.svg",
-    "qrMode": "address",
     "note": "No memo needed. If your exchange insists, use 0."
   },
   {
@@ -471,21 +448,13 @@ const COINS = [
     "tag": "",
     "placeholder": "YOUR_LTC_ADDRESS",
     "address": "ltc1q47ehc8zsupgzg8d7sl7yj2vcuarj4s7z029f5l",
-    "uri": "litecoin:{address}",
-    "uriLabel": "Open Litecoin wallet",
     "qr": "qr/ltc.svg",
-    "qrMode": "uri",
     "note": "The old-school cheap option."
   }
 ];
 /* COINS:END */
 
 const renderCard = (coin) => {
-  const walletUri = coin.uri ? coin.uri.replaceAll("{address}", coin.address) : "";
-  const openLink = walletUri
-    ? `<a class="btn ghost" href="${walletUri}" rel="noopener">${coin.uriLabel || "Open wallet"}</a>`
-    : "";
-
   return `
     <article class="card">
       <div class="card-head">
@@ -505,7 +474,6 @@ const renderCard = (coin) => {
           <p class="note">${coin.note}</p>
           <div class="actions">
             <button type="button" data-copy="${coin.id}">Copy address</button>
-            ${openLink}
           </div>
         </div>
       </div>
@@ -518,10 +486,7 @@ document.querySelectorAll("[data-group]").forEach((grid) => {
 });
 
 const hasPlaceholders = COINS.some(
-  (coin) =>
-    !coin.address ||
-    coin.address.startsWith("YOUR_") ||
-    (coin.uri && coin.uri.includes("YOUR_"))
+  (coin) => !coin.address || coin.address.startsWith("YOUR_")
 );
 if (hasPlaceholders) {
   document.getElementById("template-warning").hidden = false;

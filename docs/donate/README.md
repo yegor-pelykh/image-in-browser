@@ -6,8 +6,8 @@ This is the static GitHub Pages version of [`/DONATE.md`](../../DONATE.md). The 
 
 ## Before publishing
 
-1. Open `index.html` and replace every `address` value in the `COINS` array. Leave the `placeholder` fields alone; they are the sync tokens. The `uri` fields are templates with `{address}` - the script fills them automatically.
-2. Run `npm run donate:qr`. It regenerates `qr/*.svg` and replaces the matching placeholders in `/DONATE.md` and `/README.md`.
+1. Open `index.html` and replace every `address` value in the `COINS` array. Leave the `placeholder` fields alone; they are the sync tokens.
+2. Run `npm run donate:qr`. It regenerates `qr/*.svg` from the wallet addresses and replaces the matching placeholders in `/DONATE.md` and `/README.md`.
 3. Preview with `npx --yes serve docs/donate` and scan a few QR codes with your phone.
 4. Check that the orange “Template mode” banner is gone.
 
@@ -34,4 +34,4 @@ Put that URL in the repository's **Website** field if you want a direct link fro
 
 ## Changing an address later
 
-Update it in `index.html`, `DONATE.md`, and `README.md`, then run `npm run donate:qr` again. The QR code and the wallet URI (thanks to the `{address}` template) follow the new address; the old QR is overwritten.
+Update it in `index.html`, `DONATE.md`, and `README.md`, then run `npm run donate:qr` again. The QR code follows the new address; the old QR is overwritten.
