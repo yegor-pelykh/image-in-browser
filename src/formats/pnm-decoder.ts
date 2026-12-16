@@ -12,7 +12,7 @@ import { PnmFormat } from './pnm/pnm-format.js';
 import { PnmInfo } from './pnm/pnm-info.js';
 
 /**
- * Decode a PNM image.
+ * Decode a PNM (PBM, PGM or PPM) image.
  */
 export class PnmDecoder implements Decoder {
   /**
@@ -58,11 +58,6 @@ export class PnmDecoder implements Decoder {
   }
 
   /**
-   * Tokens for parsing the PNM image.
-   */
-  private _tokens: string[] = [];
-
-  /**
    * The maximum number of pixels (width * height) of the image. Larger
    * images throw a {@link LibError}. A value <= 0 disables the limit.
    */
@@ -85,32 +80,25 @@ export class PnmDecoder implements Decoder {
   }
 
   /**
-   * Gets the next token from the input buffer.
-   * @returns {string} The next token as a string.
+   * Reads the next header token, leaving the input at the character after it.
+   * @returns {string} The next token.
    */
   private getNextToken(): string {
     if (this._input === undefined) {
       return '';
     }
-    if (this._tokens.length > 0) {
-      return this._tokens.shift() as string;
-    }
-    let line = this._input.readStringLine().trim();
-    if (line.length === 0) {
-      return '';
-    }
-    while (line.startsWith('#')) {
-      line = this._input.readStringLine(70).trim();
-    }
-    const tk = line.split(' ').filter((l) => l.length > 0);
-    for (let i = 0; i < tk.length; ++i) {
-      if (tk[i].startsWith('#')) {
-        tk.length = i;
+    this.skipSpace();
+    const inp = this._input;
+    const codes: number[] = [];
+    while (!inp.isEOS && codes.length < 20) {
+      const c = inp.get(0);
+      if (PnmDecoder.isSpace(c) || c === 0x23) {
         break;
       }
+      codes.push(c);
+      inp.offset++;
     }
-    this._tokens.push(...tk);
-    return this._tokens.shift() ?? '';
+    return String.fromCharCode(...codes);
   }
 
   /**
@@ -148,19 +136,55 @@ export class PnmDecoder implements Decoder {
   }
 
   /**
-   * Reads a value from the input buffer based on the format.
-   * @param {PnmFormat} format The PNM format.
-   * @param {number} maxValue The maximum value.
-   * @returns {number} The read value.
+   * Maps a PNM magic string to its format.
+   * @param {string} tk The magic string.
+   * @returns {PnmFormat} The PNM format, or {@link PnmFormat.invalid} if unknown.
    */
-  private readValue(format: PnmFormat, maxValue: number): number {
-    if (format === PnmFormat.pgm5 || format === PnmFormat.ppm6) {
-      if (maxValue > 255) {
-        return (this.input!.read() << 8) | this.input!.read();
-      }
-      return this.input!.read();
+  private static formatFromMagic(tk: string): PnmFormat {
+    switch (tk) {
+      case 'P1':
+        return PnmFormat.pbm;
+      case 'P2':
+        return PnmFormat.pgm2;
+      case 'P3':
+        return PnmFormat.ppm3;
+      case 'P4':
+        return PnmFormat.pbm4;
+      case 'P5':
+        return PnmFormat.pgm5;
+      case 'P6':
+        return PnmFormat.ppm6;
+      default:
+        return PnmFormat.invalid;
     }
-    return this.parseNextInt();
+  }
+
+  /**
+   * Checks whether a character code is PNM whitespace.
+   * @param {number} c The character code.
+   * @returns {boolean} True if the character is whitespace.
+   */
+  private static isSpace(c: number): boolean {
+    return c === 0x20 || (c >= 0x09 && c <= 0x0d);
+  }
+
+  /**
+   * Skips whitespace and comments, which run from '#' to the end of the line.
+   */
+  private skipSpace(): void {
+    const inp = this._input!;
+    while (!inp.isEOS) {
+      const c = inp.get(0);
+      if (c === 0x23) {
+        while (!inp.isEOS && inp.get(0) !== 0x0a && inp.get(0) !== 0x0d) {
+          inp.offset++;
+        }
+      } else if (PnmDecoder.isSpace(c)) {
+        inp.offset++;
+      } else {
+        break;
+      }
+    }
   }
 
   /**
@@ -172,9 +196,8 @@ export class PnmDecoder implements Decoder {
     this._input = new InputBuffer({
       buffer: bytes,
     });
-    const tk = this.getNextToken();
     return (
-      tk === 'P1' || tk === 'P2' || tk === 'P5' || tk === 'P3' || tk === 'P6'
+      PnmDecoder.formatFromMagic(this.getNextToken()) !== PnmFormat.invalid
     );
   }
 
@@ -192,21 +215,12 @@ export class PnmDecoder implements Decoder {
       buffer: bytes,
     });
 
-    const tk = this.getNextToken();
-    if (tk === 'P1') {
-      this._info = new PnmInfo(PnmFormat.pbm);
-    } else if (tk === 'P2') {
-      this._info = new PnmInfo(PnmFormat.pgm2);
-    } else if (tk === 'P5') {
-      this._info = new PnmInfo(PnmFormat.pgm5);
-    } else if (tk === 'P3') {
-      this._info = new PnmInfo(PnmFormat.ppm3);
-    } else if (tk === 'P6') {
-      this._info = new PnmInfo(PnmFormat.ppm6);
-    } else {
+    const format = PnmDecoder.formatFromMagic(this.getNextToken());
+    if (format === PnmFormat.invalid) {
       this._input = undefined;
       return undefined;
     }
+    this._info = new PnmInfo(format);
 
     this._info.width = this.parseNextInt();
     this._info.height = this.parseNextInt();
@@ -253,73 +267,95 @@ export class PnmDecoder implements Decoder {
       return undefined;
     }
 
-    if (this._info.format === PnmFormat.pbm) {
-      this.checkLength(1);
+    const format = this._info.format;
+    const width = this._info.width;
+    const height = this._info.height;
+
+    if (format === PnmFormat.pbm || format === PnmFormat.pbm4) {
       const image = new MemoryImage({
-        width: this._info.width,
-        height: this._info.height,
+        width: width,
+        height: height,
         numChannels: 1,
         format: Format.uint1,
       });
-      for (const p of image) {
-        const tk = this.getNextToken();
-        if (tk === '1') {
-          p.setRgb(1, 1, 1);
-        } else {
-          p.setRgb(0, 0, 0);
+      if (format === PnmFormat.pbm4) {
+        this._input!.skip(1);
+        const rowBytes = (width + 7) >> 3;
+        this.checkLength(rowBytes * height);
+        for (let y = 0; y < height; ++y) {
+          const row = this._input!.readRange(rowBytes).toUint8Array();
+          for (let x = 0; x < width; ++x) {
+            const bit = (row[x >> 3] >> (7 - (x & 7))) & 1;
+            image.setPixelRgb(x, y, 1 - bit, 0, 0);
+          }
         }
-      }
-      return image;
-    } else if (
-      this._info.format === PnmFormat.pgm2 ||
-      this._info.format === PnmFormat.pgm5
-    ) {
-      const maxValue = this.parseNextInt();
-      if (maxValue === 0) {
-        return undefined;
-      }
-      this.checkLength(1);
-      const image = new MemoryImage({
-        width: this._info.width,
-        height: this._info.height,
-        numChannels: 1,
-        format: this.formatFromMaxValue(maxValue),
-      });
-      for (const p of image) {
-        const g = this.readValue(this._info.format, maxValue);
-        p.setRgb(g, g, g);
-      }
-      return image;
-    } else if (
-      this._info.format === PnmFormat.ppm3 ||
-      this._info.format === PnmFormat.ppm6
-    ) {
-      const maxValue = this.parseNextInt();
-      if (maxValue === 0) {
-        return undefined;
-      }
-      this.checkLength(3);
-      const image = new MemoryImage({
-        width: this._info.width,
-        height: this._info.height,
-        format: this.formatFromMaxValue(maxValue),
-      });
-      for (const p of image) {
-        const r = this.readValue(this._info.format, maxValue);
-        const g = this.readValue(this._info.format, maxValue);
-        const b = this.readValue(this._info.format, maxValue);
-        p.setRgb(r, g, b);
+      } else {
+        this.checkLength(width * height);
+        for (const p of image) {
+          this.skipSpace();
+          if (this._input!.isEOS) {
+            throw new LibError('Truncated PNM data');
+          }
+          p.r = this._input!.read() === 0x31 ? 0 : 1;
+        }
       }
       return image;
     }
 
-    return undefined;
+    const maxValue = this.parseNextInt();
+    if (maxValue <= 0 || maxValue > 65535) {
+      return undefined;
+    }
+
+    const binary = format === PnmFormat.pgm5 || format === PnmFormat.ppm6;
+    const numChannels =
+      format === PnmFormat.pgm2 || format === PnmFormat.pgm5 ? 1 : 3;
+    const wide = binary && maxValue > 255;
+
+    if (binary) {
+      this._input!.skip(1);
+    }
+    this.checkLength(width * height * numChannels * (wide ? 2 : 1));
+
+    const image = new MemoryImage({
+      width: width,
+      height: height,
+      numChannels: numChannels,
+      format: this.formatFromMaxValue(maxValue),
+    });
+
+    const formatMax = Math.trunc(image.maxChannelValue);
+    const readValue = (): number => {
+      const v = binary
+        ? wide
+          ? (this._input!.read() << 8) | this._input!.read()
+          : this._input!.read()
+        : this.parseNextInt();
+      const c = v < 0 ? 0 : v > maxValue ? maxValue : v;
+      return maxValue === formatMax
+        ? c
+        : Math.trunc((c * formatMax + (maxValue >> 1)) / maxValue);
+    };
+
+    for (const p of image) {
+      if (numChannels === 1) {
+        p.r = readValue();
+      } else {
+        const r = readValue();
+        const g = readValue();
+        const b = readValue();
+        p.setRgb(r, g, b);
+      }
+    }
+    return image;
   }
 
-  // Every value takes at least a byte, so less data than values is truncated.
-  private checkLength(numChannels: number): void {
-    const values = this._info!.width * this._info!.height * numChannels;
-    if (this._input!.length + this._tokens.length < values) {
+  /**
+   * Checks that the input has at least the given number of bytes remaining.
+   * @param {number} bytes The number of bytes needed.
+   */
+  private checkLength(bytes: number): void {
+    if (this._input!.length < bytes) {
       throw new LibError('Truncated PNM data');
     }
   }

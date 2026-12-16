@@ -33,4 +33,9 @@ export enum PnmFormat {
    * Portable Pixmap format (binary).
    */
   ppm6,
+
+  /**
+   * Portable Bitmap format (binary).
+   */
+  pbm4,
 }
