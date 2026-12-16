@@ -523,10 +523,14 @@ export class PixelUint1 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * @param {Color} color - The color to set.
    */
   public set(color: Color): void {
-    this.r = color.r;
-    this.g = color.g;
-    this.b = color.b;
-    this.a = color.a;
+    if (this._image.hasPalette) {
+      this.index = color.index;
+    } else {
+      this.r = color.r;
+      this.g = color.g;
+      this.b = color.b;
+      this.a = color.a;
+    }
   }
 
   /**

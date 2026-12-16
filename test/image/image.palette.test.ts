@@ -352,6 +352,35 @@ describe('Image palette', () => {
     });
   }
 
+  for (const format of [
+    Format.uint1,
+    Format.uint2,
+    Format.uint4,
+    Format.uint8,
+    Format.uint16,
+  ]) {
+    /**
+     * Sets a palette pixel from another palette pixel and checks that the
+     * palette index is copied rather than the palette color.
+     */
+    test(`set copies the index of a ${Format[format]} palette pixel`, () => {
+      const palette = new PaletteUint8(2, 3);
+      palette.setRgb(0, 255, 0, 0);
+      palette.setRgb(1, 0, 0, 0);
+      const image = new MemoryImage({
+        width: 2,
+        height: 1,
+        format,
+        palette,
+      });
+      image.setPixelIndex(1, 0, 1);
+
+      image.getPixel(0, 0).set(image.getPixel(1, 0));
+
+      expect(image.getPixelIndex(0, 0)).toBe(1);
+    });
+  }
+
   test('float cubic with mixed alpha keeps colors near the taps', () => {
     const random = seededRandom(7);
     let worst = 0;
