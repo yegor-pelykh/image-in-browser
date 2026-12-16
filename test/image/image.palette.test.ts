@@ -171,6 +171,41 @@ describe('Image palette', () => {
     ]);
   });
 
+  for (const format of [Format.uint1, Format.uint2, Format.uint4]) {
+    /**
+     * Converts a 1, 2 or 4 bit image to uint8 and checks that the samples
+     * cover the full uint8 range.
+     */
+    test(`convert scales ${Format[format]} samples to the full uint8 range`, () => {
+      const source = new MemoryImage({
+        width: 16,
+        height: 1,
+        format,
+        numChannels: 1,
+      });
+      const top = source.maxChannelValue;
+      for (const pixel of source) {
+        pixel.r = pixel.x % (top + 1);
+      }
+      const expected: number[] = [];
+      for (const pixel of source) {
+        expected.push(Math.trunc((pixel.r * 255) / top));
+      }
+
+      for (const channels of [1, 3, 4]) {
+        const converted = source.convert({
+          format: Format.uint8,
+          numChannels: channels,
+        });
+        const actual: number[] = [];
+        for (const pixel of converted) {
+          actual.push(pixel.r);
+        }
+        expect(actual, `${channels} channels`).toEqual(expected);
+      }
+    });
+  }
+
   const paletteImages: [TestSection, string][] = [
     [TestSection.gif, 'animated.gif'],
     [TestSection.gif, 'anim_palette.gif'],
