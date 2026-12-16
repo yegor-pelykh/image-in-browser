@@ -19,6 +19,7 @@ describe('Format: TIFF encoder', () => {
    * Strip encoding keeps pixels and drops tile tags.
    */
   const sizes = [
+    [1, 1],
     [1, 5],
     [16, 16],
     [17, 19],
@@ -43,6 +44,27 @@ describe('Format: TIFF encoder', () => {
       );
 
       const decoded = decodeTiff({ data: bytes })!;
+      ImageTestUtils.testImageEquals(image, decoded);
+    });
+  }
+
+  /**
+   * Pixel data of 4 bytes or less must still be written out of line, since
+   * StripOffsets holds an offset rather than the data itself.
+   */
+  const tinySizes = [
+    [1, 1, 1],
+    [4, 1, 1],
+    [1, 4, 1],
+    [5, 1, 1],
+    [2, 1, 2],
+    [1, 1, 4],
+    [1, 1, 3],
+  ];
+  for (const [width, height, numChannels] of tinySizes) {
+    test(`${width}x${height} with ${numChannels} channels round-trips`, () => {
+      const image = _image(width, height, numChannels);
+      const decoded = decodeTiff({ data: encodeTiff({ image }) })!;
       ImageTestUtils.testImageEquals(image, decoded);
     });
   }
@@ -165,10 +187,10 @@ function _image(width: number, height: number, numChannels = 3): MemoryImage {
     numChannels: numChannels,
   });
   for (const p of image) {
-    p.r = (p.x * 17 + p.y * 3) % 256;
-    p.g = (p.x * 5 + p.y * 11) % 256;
-    p.b = (p.x * 13 + p.y * 7) % 256;
-    p.a = (p.x * 29 + p.y * 19) % 256;
+    p.r = (p.x * 17 + p.y * 3 + 10) % 256;
+    p.g = (p.x * 5 + p.y * 11 + 20) % 256;
+    p.b = (p.x * 13 + p.y * 7 + 30) % 256;
+    p.a = (p.x * 29 + p.y * 19 + 40) % 256;
   }
   return image;
 }

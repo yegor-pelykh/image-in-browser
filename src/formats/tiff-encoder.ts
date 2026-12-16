@@ -134,7 +134,13 @@ export class TiffEncoder implements Encoder {
       ifd0.set('ExtraSamples', 2);
     }
     ifd0.set('StripByteCounts', frame.byteLength);
-    ifd0.set('StripOffsets', new IfdUndefinedValue(frame.toUint8Array()));
+    let pixels = frame.toUint8Array();
+    if (pixels.length <= 4) {
+      const padded = new Uint8Array(5);
+      padded.set(pixels, 0);
+      pixels = padded;
+    }
+    ifd0.set('StripOffsets', new IfdUndefinedValue(pixels));
 
     if (frame.hasPalette) {
       const p = frame.palette!;
