@@ -3,6 +3,7 @@
 import { LibError } from '../../error/lib-error.js';
 import { ExifData } from '../../exif/exif-data.js';
 import { MemoryImage } from '../../image/image.js';
+import { getJpegColorMode, JpegColorMode } from './jpeg-color-mode.js';
 import type { JpegData } from './jpeg-data.js';
 
 /**
@@ -31,6 +32,11 @@ export class JpegImageWriter {
    * The JPEG data being converted.
    */
   private readonly _jpeg: JpegData;
+
+  /**
+   * Color mode of the JPEG components.
+   */
+  private readonly _colorMode: JpegColorMode;
 
   /**
    * Whether chroma components are upsampled with libjpeg's triangle filter.
@@ -122,12 +128,22 @@ export class JpegImageWriter {
     const width = flipWidthHeight ? this._h : this._w;
     const height = flipWidthHeight ? this._w : this._h;
 
+    const colorMode = getJpegColorMode(jpeg.frame?.componentsOrder, jpeg.adobe);
+    if (colorMode === undefined) {
+      throw new LibError('Unsupported color mode');
+    }
+    this._colorMode = colorMode;
     this._fancyUpsampling = jpeg.fancyUpsampling && jpeg.scale !== 8;
-    const channels = 3;
+    const channels =
+      colorMode === JpegColorMode.grayscaleAlpha ||
+      colorMode === JpegColorMode.rgba
+        ? 4
+        : 3;
 
     const image = new MemoryImage({
       width: width,
       height: height,
+      numChannels: channels,
     });
 
     image.exifData = ExifData.from(jpeg.exifData);
@@ -334,12 +350,9 @@ export class JpegImageWriter {
    * @param {number} y - The output row.
    */
   private writeCurrentRow(y: number): void {
-    const components = this._jpeg.components;
-    const colorTransform =
-      this._jpeg.adobe === undefined || this._jpeg.adobe.transformCode === 1;
     const rowStart = this._start + y * this._yStep;
-    switch (components.length) {
-      case 1:
+    switch (this._colorMode) {
+      case JpegColorMode.grayscale:
         {
           const line1 = this._currentRows[0]!;
           let di = rowStart;
@@ -351,66 +364,119 @@ export class JpegImageWriter {
           }
         }
         break;
-      case 3:
+      case JpegColorMode.grayscaleAlpha:
+        {
+          const line1 = this._currentRows[0]!;
+          const line2 = this._currentRows[1]!;
+          let di = rowStart;
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
+            const cy = line1[x];
+            this._data[di] = cy;
+            this._data[di + 1] = cy;
+            this._data[di + 2] = cy;
+            this._data[di + 3] = line2[x];
+          }
+        }
+        break;
+      case JpegColorMode.rgb:
         {
           const line1 = this._currentRows[0]!;
           const line2 = this._currentRows[1]!;
           const line3 = this._currentRows[2]!;
           let di = rowStart;
-          if (colorTransform) {
-            for (let x = 0; x < this._w; x++, di += this._xStep) {
-              const cy = (line1[x] << 8) + clipBias;
-              const cb = line2[x] - 128;
-              const cr = line3[x] - 128;
-              this._data[di] = clip[(cy + 359 * cr) >> 8];
-              this._data[di + 1] = clip[(cy - 88 * cb - 183 * cr) >> 8];
-              this._data[di + 2] = clip[(cy + 454 * cb) >> 8];
-            }
-          } else {
-            for (let x = 0; x < this._w; x++, di += this._xStep) {
-              this._data[di] = line1[x];
-              this._data[di + 1] = line2[x];
-              this._data[di + 2] = line3[x];
-            }
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
+            this._data[di] = line1[x];
+            this._data[di + 1] = line2[x];
+            this._data[di + 2] = line3[x];
           }
         }
         break;
-      case 4:
+      case JpegColorMode.yCbCr:
         {
-          if (this._jpeg.adobe === undefined) {
-            throw new LibError('Unsupported color mode (4 components)');
+          const line1 = this._currentRows[0]!;
+          const line2 = this._currentRows[1]!;
+          const line3 = this._currentRows[2]!;
+          let di = rowStart;
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
+            const cy = (line1[x] << 8) + clipBias;
+            const cb = line2[x] - 128;
+            const cr = line3[x] - 128;
+            this._data[di] = clip[(cy + 359 * cr) >> 8];
+            this._data[di + 1] = clip[(cy - 88 * cb - 183 * cr) >> 8];
+            this._data[di + 2] = clip[(cy + 454 * cb) >> 8];
           }
+        }
+        break;
+      case JpegColorMode.rgba:
+        {
           const line1 = this._currentRows[0]!;
           const line2 = this._currentRows[1]!;
           const line3 = this._currentRows[2]!;
           const line4 = this._currentRows[3]!;
-          const cmykTransform = this._jpeg.adobe.transformCode !== 0;
           let di = rowStart;
           for (let x = 0; x < this._w; x++, di += this._xStep) {
-            let cc = 0;
-            let cm = 0;
-            let cy = 0;
+            this._data[di] = line1[x];
+            this._data[di + 1] = line2[x];
+            this._data[di + 2] = line3[x];
+            this._data[di + 3] = line4[x];
+          }
+        }
+        break;
+      case JpegColorMode.cmyk:
+        {
+          const line1 = this._currentRows[0]!;
+          const line2 = this._currentRows[1]!;
+          const line3 = this._currentRows[2]!;
+          const line4 = this._currentRows[3]!;
+          let di = rowStart;
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
+            const c = line1[x];
+            const m = line2[x];
+            const y = line3[x];
+            const k = line4[x];
+            const kInv = 255 - k;
+            this._data[di] = Math.round(((255 - c) * kInv) / 255);
+            this._data[di + 1] = Math.round(((255 - m) * kInv) / 255);
+            this._data[di + 2] = Math.round(((255 - y) * kInv) / 255);
+          }
+        }
+        break;
+      case JpegColorMode.adobeCmyk:
+        {
+          const line1 = this._currentRows[0]!;
+          const line2 = this._currentRows[1]!;
+          const line3 = this._currentRows[2]!;
+          const line4 = this._currentRows[3]!;
+          let di = rowStart;
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
             const ck = line4[x];
-            if (!cmykTransform) {
-              cc = line1[x];
-              cm = line2[x];
-              cy = line3[x];
-            } else {
-              const cyScaled = (line1[x] << 8) + clipBias;
-              const cb = line2[x] - 128;
-              const cr = line3[x] - 128;
-              cc = 255 - clip[(cyScaled + 359 * cr) >> 8];
-              cm = 255 - clip[(cyScaled - 88 * cb - 183 * cr) >> 8];
-              cy = 255 - clip[(cyScaled + 454 * cb) >> 8];
-            }
+            this._data[di] = (line1[x] * ck) >> 8;
+            this._data[di + 1] = (line2[x] * ck) >> 8;
+            this._data[di + 2] = (line3[x] * ck) >> 8;
+          }
+        }
+        break;
+      case JpegColorMode.adobeYcck:
+        {
+          const line1 = this._currentRows[0]!;
+          const line2 = this._currentRows[1]!;
+          const line3 = this._currentRows[2]!;
+          const line4 = this._currentRows[3]!;
+          let di = rowStart;
+          for (let x = 0; x < this._w; x++, di += this._xStep) {
+            const cyScaled = (line1[x] << 8) + clipBias;
+            const cb = line2[x] - 128;
+            const cr = line3[x] - 128;
+            const cc = 255 - clip[(cyScaled + 359 * cr) >> 8];
+            const cm = 255 - clip[(cyScaled - 88 * cb - 183 * cr) >> 8];
+            const cy = 255 - clip[(cyScaled + 454 * cb) >> 8];
+            const ck = line4[x];
             this._data[di] = (cc * ck) >> 8;
             this._data[di + 1] = (cm * ck) >> 8;
             this._data[di + 2] = (cy * ck) >> 8;
           }
         }
         break;
-      default:
-        throw new LibError('Unsupported color mode');
     }
   }
 

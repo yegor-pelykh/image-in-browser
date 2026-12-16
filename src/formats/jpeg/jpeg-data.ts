@@ -4,6 +4,7 @@ import { InputBuffer } from '../../common/input-buffer.js';
 import { LibError } from '../../error/lib-error.js';
 import { JpegComponentData } from './jpeg-component-data.js';
 import { JpegAdobe } from './jpeg-adobe.js';
+import { getJpegColorMode } from './jpeg-color-mode.js';
 import { JpegComponent } from './jpeg-component.js';
 import { JpegFrame } from './jpeg-frame.js';
 import { JpegHuffman } from './jpeg-huffman.js';
@@ -1236,8 +1237,11 @@ export class JpegData {
     }
 
     const f = this._frame!;
-    if (f.components.size === 4 && this._adobe === undefined) {
-      throw new LibError('Unsupported color mode (4 components)');
+    const colorMode = getJpegColorMode(f.componentsOrder, this._adobe);
+    if (colorMode === undefined) {
+      throw new LibError(
+        `Unsupported color mode (${f.components.size} components)`
+      );
     }
     const components = new Array<JpegComponent>();
     for (let i = 0; i < n; i++) {

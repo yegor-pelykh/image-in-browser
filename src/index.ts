@@ -232,6 +232,10 @@ export { HuffmanParent } from './formats/jpeg/huffman-parent.js';
 export { HuffmanTable } from './formats/jpeg/huffman-table.js';
 export { HuffmanValue } from './formats/jpeg/huffman-value.js';
 export { JpegAdobe } from './formats/jpeg/jpeg-adobe.js';
+export {
+  JpegColorMode,
+  getJpegColorMode,
+} from './formats/jpeg/jpeg-color-mode.js';
 export { JpegComponentData } from './formats/jpeg/jpeg-component-data.js';
 export { JpegComponent } from './formats/jpeg/jpeg-component.js';
 export { JpegData } from './formats/jpeg/jpeg-data.js';
