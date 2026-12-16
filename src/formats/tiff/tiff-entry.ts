@@ -147,11 +147,11 @@ export class TiffEntry {
     const data = this.p.readRange(this._count * this.typeSize);
     switch (this._type) {
       case IfdValueType.byte:
-        return (this._value = IfdByteValue.data(data, this._count));
+        return (this._value = IfdByteValue.data(data));
       case IfdValueType.ascii:
         return (this._value = IfdAsciiValue.data(data, this._count));
       case IfdValueType.undefined:
-        return (this._value = IfdByteValue.data(data, this._count));
+        return (this._value = IfdByteValue.data(data));
       case IfdValueType.short:
         return (this._value = IfdShortValue.data(data, this._count));
       case IfdValueType.long:
