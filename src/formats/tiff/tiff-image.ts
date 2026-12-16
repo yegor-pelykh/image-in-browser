@@ -31,6 +31,11 @@ import {
  */
 export class TiffImage {
   /**
+   * TIFF tag number for JPEGTables.
+   */
+  private static readonly jpegTablesTag = 0x015b;
+
+  /**
    * Map of TIFF tags to their corresponding entries.
    */
   private readonly _tags: Map<number, TiffEntry> = new Map<number, TiffEntry>();
@@ -207,6 +212,28 @@ export class TiffImage {
    * Luma coefficients used to convert YCbCr to RGB.
    */
   private readonly yCbCrLuma: number[] = [0.299, 0.587, 0.114];
+
+  /**
+   * Parsed JPEG table segments from the JPEGTables tag, without SOI/EOI.
+   */
+  private _jpegTableData: Uint8Array | undefined = undefined;
+
+  /**
+   * Indicates if the JPEGTables tag has been read.
+   */
+  private _jpegTablesRead = false;
+
+  /**
+   * Planar configuration: 1 for contig, 2 for separate planes.
+   */
+  private _planarConfiguration = 1;
+
+  /**
+   * Gets the planar configuration.
+   */
+  public get planarConfiguration(): number {
+    return this._planarConfiguration;
+  }
 
   /**
    * Indicates if the image is tiled.
@@ -561,6 +588,10 @@ export class TiffImage {
     this._t4Options = this.readTag(ExifTagNameToID.get('T4Options')!);
     this._t6Options = this.readTag(ExifTagNameToID.get('T6Options')!);
     this._extraSamples = this.readTag(ExifTagNameToID.get('ExtraSamples')!);
+    this._planarConfiguration = this.readTag(
+      ExifTagNameToID.get('PlanarConfiguration')!,
+      1
+    );
 
     // Determine which kind of image we are dealing with.
     switch (this._photometricType) {
@@ -947,12 +978,7 @@ export class TiffImage {
         this._compression === TiffCompression.oldJpeg ||
         this._compression === TiffCompression.jpeg
       ) {
-        const data = p.toUint8Array(0, byteCount);
-        const tile = new JpegDecoder(this._tileWidth * this._tileHeight).decode(
-          {
-            bytes: data,
-          }
-        );
+        const tile = this.decodeJpegTile(p, byteCount);
         if (tile !== undefined) {
           this.jpegToImage(
             tile,
@@ -1245,13 +1271,264 @@ export class TiffImage {
     tileWidth: number,
     tileHeight: number
   ): void {
-    const width = tileWidth;
-    const height = tileHeight;
+    const width = Math.min(tileWidth, tile.width, image.width - outX);
+    const height = Math.min(tileHeight, tile.height, image.height - outY);
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    const invert = this._photometricType === TiffPhotometricType.whiteIsZero;
+    const mx = Math.trunc(image.maxChannelValue);
+    const channels = image.numChannels;
+    const p = tile.getPixel(0, 0);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        image.setPixel(x + outX, y + outY, tile.getPixel(x, y));
+        tile.getPixel(x, y, p);
+        let r = p.r;
+        let g = p.g;
+        let b = p.b;
+        if (invert) {
+          r = mx - r;
+          if (channels >= 3) {
+            g = mx - g;
+            b = mx - b;
+          }
+        }
+        if (channels === 1) {
+          image.setPixelR(x + outX, y + outY, r);
+        } else if (channels === 2) {
+          image.setPixelRgba(x + outX, y + outY, r, 0, 0, p.a);
+        } else if (channels === 3) {
+          image.setPixelRgb(x + outX, y + outY, r, g, b);
+        } else {
+          image.setPixelRgba(x + outX, y + outY, r, g, b, p.a);
+        }
       }
     }
+  }
+
+  /**
+   * Decodes a JPEG strip or tile from the current input buffer offset.
+   * @param {InputBuffer<Uint8Array>} p - The input buffer positioned at the tile.
+   * @param {number} byteCount - The byte count of the tile.
+   * @returns {MemoryImage | undefined} The decoded tile, or undefined.
+   */
+  private decodeJpegTile(
+    p: InputBuffer<Uint8Array>,
+    byteCount: number
+  ): MemoryImage | undefined {
+    let data = p.toUint8Array(0, byteCount);
+    if (this._compression === TiffCompression.jpeg) {
+      data = this.jpegStream(data);
+    }
+    // Old-style JPEG keeps box upsampling for compatibility.
+    const fancyUpsampling = this._compression !== TiffCompression.oldJpeg;
+    return new JpegDecoder(
+      this._tileWidth * this._tileHeight,
+      1,
+      fancyUpsampling
+    ).decode({
+      bytes: data,
+    });
+  }
+
+  /**
+   * Decodes planar-separated JPEG strips or tiles, where each component plane
+   * is encoded independently as a single-component JPEG stream.
+   * @param {InputBuffer<Uint8Array>} p - The input buffer containing the TIFF data.
+   * @param {MemoryImage} image - The image to write the decoded data to.
+   */
+  private decodePlanarJpeg(
+    p: InputBuffer<Uint8Array>,
+    image: MemoryImage
+  ): void {
+    const offsets = this._tileOffsets;
+    const counts = this._tileByteCounts;
+    if (offsets === undefined || counts === undefined) {
+      throw new LibError('Missing planar JPEG tile offsets');
+    }
+    const width = this._width;
+    const height = this._height;
+    const samples = this._samplesPerPixel;
+    const tilesPerPlane = this._tilesX * this._tilesY;
+    const isCmyk =
+      this._photometricType === TiffPhotometricType.cmyk && samples === 4;
+    const isDirect =
+      !isCmyk &&
+      image.format === Format.uint8 &&
+      image.numChannels === samples &&
+      (this._photometricType === TiffPhotometricType.rgb ||
+        this._photometricType === TiffPhotometricType.blackIsZero ||
+        this._photometricType === TiffPhotometricType.whiteIsZero);
+    if (!isCmyk && !isDirect) {
+      throw new LibError('Unsupported planar JPEG color mode');
+    }
+
+    const planes: Uint8Array[] = [];
+    const target = isDirect ? image.data!.toUint8Array() : undefined;
+    const destStride = isDirect ? image.data!.rowStride : width;
+    const destChannels = isDirect ? image.numChannels : 1;
+    const invertWhite =
+      this._photometricType === TiffPhotometricType.whiteIsZero;
+    for (let plane = 0; plane < samples; ++plane) {
+      const dest = target ?? new Uint8Array(width * height);
+      if (!isDirect) {
+        planes.push(dest);
+      }
+      const destChannel = isDirect ? plane : 0;
+      for (let tileY = 0, ti = 0; tileY < this._tilesY; ++tileY) {
+        for (let tileX = 0; tileX < this._tilesX; ++tileX, ++ti) {
+          const tileIndex = plane * tilesPerPlane + ti;
+          const offset = offsets[tileIndex];
+          const count = counts[tileIndex];
+          if (offset === undefined || count === undefined) {
+            throw new LibError(`Invalid planar JPEG tile: ${tileIndex}`);
+          }
+          p.offset = offset;
+          const tile = this.decodeJpegTile(p, count);
+          if (tile === undefined) {
+            continue;
+          }
+          const outX = tileX * this._tileWidth;
+          const outY = tileY * this._tileHeight;
+          const copyW = Math.min(tile.width, this._tileWidth, width - outX);
+          const copyH = Math.min(tile.height, this._tileHeight, height - outY);
+          const tileData = tile.data!.toUint8Array();
+          const tileStride = tile.data!.rowStride;
+          const tileChannels = tile.numChannels;
+          const invert = invertWhite && plane === 0;
+          for (let y = 0; y < copyH; ++y) {
+            let si = y * tileStride;
+            let di =
+              (outY + y) * destStride + outX * destChannels + destChannel;
+            for (let x = 0; x < copyW; ++x, si += tileChannels) {
+              let v = tileData[si];
+              if (invert) {
+                v = 255 - v;
+              }
+              dest[di] = v;
+              di += destChannels;
+            }
+          }
+        }
+      }
+    }
+
+    if (isCmyk) {
+      const [c, m, y, k] = planes;
+      const rgb = [0, 0, 0];
+      for (let py = 0; py < height; ++py) {
+        let di = py * width;
+        for (let px = 0; px < width; ++px, ++di) {
+          ColorUtils.cmykToRgb(c[di], m[di], y[di], k[di], rgb);
+          image.setPixelRgb(px, py, rgb[0], rgb[1], rgb[2]);
+        }
+      }
+    }
+  }
+
+  /**
+   * Gets the parsed JPEG table segments from the JPEGTables tag.
+   *
+   * @returns {Uint8Array | undefined} The table data without SOI/EOI, or undefined.
+   */
+  private getJpegTableData(): Uint8Array | undefined {
+    if (!this._jpegTablesRead) {
+      this._jpegTablesRead = true;
+      const entry = this._tags.get(TiffImage.jpegTablesTag);
+      if (entry !== undefined) {
+        const tables = entry.read()?.toData();
+        if (tables !== undefined) {
+          this._jpegTableData = TiffImage.parseJpegTables(tables);
+        }
+      }
+    }
+    return this._jpegTableData;
+  }
+
+  /**
+   * Parses a JPEGTables stream (SOI, table segments, EOI).
+   *
+   * @param {Uint8Array} tables - The JPEGTables tag data.
+   * @returns {Uint8Array | undefined} The table segments without SOI/EOI, or undefined if invalid.
+   */
+  private static parseJpegTables(tables: Uint8Array): Uint8Array | undefined {
+    if (tables.length < 4 || tables[0] !== 0xff || tables[1] !== 0xd8) {
+      return undefined;
+    }
+
+    let pos = 2;
+    while (pos + 1 < tables.length) {
+      if (tables[pos] !== 0xff) {
+        return undefined;
+      }
+      const markerStart = pos;
+      let markerPos = pos + 1;
+      while (markerPos < tables.length && tables[markerPos] === 0xff) {
+        markerPos++;
+      }
+      if (markerPos >= tables.length) {
+        return undefined;
+      }
+      const marker = tables[markerPos];
+      if (marker === 0xd9) {
+        return tables.subarray(2, markerStart);
+      }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        pos = markerPos + 1;
+        continue;
+      }
+      if (markerPos + 2 >= tables.length) {
+        return undefined;
+      }
+      const length = (tables[markerPos + 1] << 8) | tables[markerPos + 2];
+      if (length < 2 || markerPos + 1 + length > tables.length) {
+        return undefined;
+      }
+      pos = markerPos + 1 + length;
+    }
+    return undefined;
+  }
+
+  /**
+   * Builds a complete JPEG stream for a TIFF JPEG strip or tile. New-style
+   * TIFF JPEG stores the DQT/DHT segments in JPEGTables (a standalone
+   * SOI..EOI stream), while each strip or tile is another SOI..EOI stream
+   * that may omit those tables. The table segments are inserted between the
+   * strip's SOI and its remaining markers.
+   *
+   * @param {Uint8Array} data - The JPEG strip or tile data.
+   * @returns {Uint8Array} The complete JPEG stream.
+   */
+  private jpegStream(data: Uint8Array): Uint8Array {
+    const tableData = this.getJpegTableData();
+    if (tableData === undefined) {
+      return data;
+    }
+
+    let start = 0;
+    if (data.length >= 2 && data[0] === 0xff && data[1] === 0xd8) {
+      start = 2;
+    }
+    const hasEoi =
+      data.length >= 2 &&
+      data[data.length - 2] === 0xff &&
+      data[data.length - 1] === 0xd9;
+    const bodyLength = data.length - start;
+    const out = new Uint8Array(
+      2 + tableData.length + bodyLength + (hasEoi ? 0 : 2)
+    );
+    let offset = 0;
+    out[offset++] = 0xff;
+    out[offset++] = 0xd8;
+    out.set(tableData, offset);
+    offset += tableData.length;
+    out.set(data.subarray(start), offset);
+    offset += bodyLength;
+    if (!hasEoi) {
+      out[offset++] = 0xff;
+      out[offset] = 0xd9;
+    }
+    return out;
   }
 
   /**
@@ -1479,7 +1756,11 @@ export class TiffImage {
     if (this._compression === TiffCompression.oldJpeg) {
       const stream = this.oldJpegStream(p);
       if (stream !== undefined) {
-        const jpeg = new JpegDecoder(this._width * this._height).decode({
+        const jpeg = new JpegDecoder(
+          this._width * this._height,
+          1,
+          false
+        ).decode({
           bytes: stream,
         });
         if (jpeg !== undefined) {
@@ -1494,6 +1775,14 @@ export class TiffImage {
         }
         return image;
       }
+    }
+
+    if (
+      this._planarConfiguration === 2 &&
+      this._compression === TiffCompression.jpeg
+    ) {
+      this.decodePlanarJpeg(p, image);
+      return image;
     }
 
     for (let tileY = 0, ti = 0; tileY < this._tilesY; ++tileY) {
