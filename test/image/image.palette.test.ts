@@ -2,6 +2,7 @@
 
 import { describe, expect, test } from 'vitest';
 import {
+  ColorUint8,
   Format,
   Interpolation,
   MemoryImage,
@@ -413,6 +414,75 @@ describe('Image palette', () => {
       image.getPixel(0, 0).set(image.getPixel(1, 0));
 
       expect(image.getPixelIndex(0, 0)).toBe(1);
+    });
+
+    /**
+     * Sets pixels of another palette by color rather than index.
+     */
+    test(`set maps a pixel of another palette by color, ${Format[format]}`, () => {
+      const srcPalette = new PaletteUint8(2, 3);
+      srcPalette.setRgb(0, 0, 0, 0);
+      srcPalette.setRgb(1, 255, 0, 0);
+      const src = new MemoryImage({ width: 2, height: 1, palette: srcPalette });
+      src.setPixelIndex(0, 0, 0);
+      src.setPixelIndex(1, 0, 1);
+      const dstPalette = new PaletteUint8(2, 3);
+      dstPalette.setRgb(0, 250, 0, 0);
+      dstPalette.setRgb(1, 0, 0, 0);
+      const dst = new MemoryImage({
+        width: 2,
+        height: 1,
+        format,
+        palette: dstPalette,
+      });
+
+      dst.getPixel(0, 0).set(src.getPixel(1, 0));
+      dst.setPixel(1, 0, src.getPixel(0, 0));
+
+      expect(dst.getPixelIndex(0, 0)).toBe(0);
+      expect(dst.getPixelIndex(1, 0)).toBe(1);
+    });
+
+    /**
+     * Keeps the index of a copied palette rather than the first color match.
+     */
+    test(`set keeps the index of a copied ${Format[format]} palette`, () => {
+      const palette = new PaletteUint8(2, 3);
+      palette.setRgb(0, 9, 9, 9);
+      palette.setRgb(1, 9, 9, 9);
+      const src = new MemoryImage({ width: 1, height: 1, palette });
+      src.setPixelIndex(0, 0, 1);
+      const dst = new MemoryImage({
+        width: 1,
+        height: 1,
+        format,
+        palette: palette.clone(),
+      });
+
+      dst.getPixel(0, 0).set(src.getPixel(0, 0));
+
+      expect(dst.getPixelIndex(0, 0)).toBe(1);
+    });
+
+    /**
+     * Takes a plain color as the palette index rather than matching by color.
+     */
+    test(`set takes a plain color as the ${Format[format]} palette index`, () => {
+      const palette = new PaletteUint8(2, 3);
+      palette.setRgb(0, 255, 0, 0);
+      palette.setRgb(1, 0, 0, 0);
+      const image = new MemoryImage({
+        width: 2,
+        height: 1,
+        format,
+        palette,
+      });
+
+      image.getPixel(0, 0).set(ColorUint8.rgb(1, 0, 0));
+      image.setPixel(1, 0, ColorUint8.rgb(1, 0, 0));
+
+      expect(image.getPixelIndex(0, 0)).toBe(1);
+      expect(image.getPixelIndex(1, 0)).toBe(1);
     });
   }
 

@@ -45,6 +45,7 @@ import { PaletteInt8 } from './palette-int8.js';
 import { PaletteUint16 } from './palette-uint16.js';
 import { PaletteUint32 } from './palette-uint32.js';
 import { PaletteUint8 } from './palette-uint8.js';
+import { paletteIndexFor } from './palette-index.js';
 import { Pixel, UndefinedPixel } from './pixel.js';
 
 /**
@@ -1807,14 +1808,10 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
    * @param {Color | Pixel} c - The color or pixel to set. Can be an instance of Color or Pixel.
    */
   public setPixel(x: number, y: number, c: Color | Pixel): void {
-    // TODO: improve the class check for being a Pixel
-    if ('image' in c && 'index' in c) {
-      if (c.image.hasPalette) {
-        if (this.hasPalette) {
-          this.setPixelIndex(x, y, c.index);
-          return;
-        }
-      }
+    const p = this.palette;
+    if (p !== undefined) {
+      this._data?.setPixelR(x, y, paletteIndexFor(p, c));
+      return;
     }
     this._data?.setPixelRgba(x, y, c.r, c.g, c.b, c.a);
   }

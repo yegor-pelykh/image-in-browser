@@ -9,6 +9,7 @@ import { MathUtils } from '../common/math-utils.js';
 import { MemoryImage } from './image.js';
 import { MemoryImageDataUint8 } from './image-data-uint8.js';
 import { Palette } from './palette.js';
+import { paletteIndexFor } from './palette-index.js';
 import { Pixel } from './pixel.js';
 
 /**
@@ -458,7 +459,7 @@ export class PixelUint8 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    */
   public set(color: Color): void {
     if (this._image.hasPalette) {
-      this.index = color.index;
+      this.index = paletteIndexFor(this._image.palette!, color);
     } else {
       this.r = color.r;
       this.g = color.g;

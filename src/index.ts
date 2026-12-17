@@ -529,6 +529,7 @@ export { PaletteUint8 } from './image/palette-uint8.js';
 export { PaletteUint16 } from './image/palette-uint16.js';
 export { PaletteUint32 } from './image/palette-uint32.js';
 export { Palette } from './image/palette.js';
+export { paletteIndexFor } from './image/palette-index.js';
 export { PixelFloat16 } from './image/pixel-float16.js';
 export { PixelFloat32 } from './image/pixel-float32.js';
 export { PixelFloat64 } from './image/pixel-float64.js';
