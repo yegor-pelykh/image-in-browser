@@ -54,33 +54,77 @@ function isCmykComponents(order: Array<number>): boolean {
 }
 
 /**
- * Checks for the 0, 1, 2, 3 component identifiers.
- * @param {Array<number>} order - Component identifiers in frame order.
- * @returns {boolean} True for RGBA components.
+ * Returns the number of components of a color mode.
+ * @param {JpegColorMode} mode - The color mode.
+ * @returns {number} The number of components.
  */
-function isRgbaComponents(order: Array<number>): boolean {
-  return (
-    order.length === 4 &&
-    order[0] === 0 &&
-    order[1] === 1 &&
-    order[2] === 2 &&
-    order[3] === 3
-  );
+function numComponents(mode: JpegColorMode): number {
+  switch (mode) {
+    case JpegColorMode.grayscale:
+      return 1;
+    case JpegColorMode.grayscaleAlpha:
+      return 2;
+    case JpegColorMode.rgb:
+    case JpegColorMode.yCbCr:
+      return 3;
+    case JpegColorMode.rgba:
+    case JpegColorMode.cmyk:
+    case JpegColorMode.adobeCmyk:
+    case JpegColorMode.adobeYcck:
+      return 4;
+    default:
+      return 0;
+  }
 }
 
 /**
- * Determines the color mode of a JPEG frame from its component identifiers and
- * optional Adobe marker.
+ * Determines the color mode of a JPEG frame from its component identifiers
+ * and optional Adobe marker.
+ *
+ * A container such as TIFF can give the color space of the samples as
+ * **declared** in **opts**, as libtiff does, which is then used instead of
+ * guessing from the component identifiers. Declared `JpegColorMode.rgb`
+ * samples are still converted from YCbCr if the stream says they are, with a
+ * JFIF marker (**jfif**) or an Adobe transform of 1, and declared
+ * `JpegColorMode.cmyk` samples with an Adobe transform of 2 are YCCK. A
+ * **declared** mode with a different number of components than the frame is
+ * ignored.
+ *
+ * Without a declared mode, a 4 component frame with no Adobe marker is only
+ * supported with the 'C', 'M', 'Y', 'K' component identifiers.
  * @param {Array<number> | undefined} componentsOrder - Component identifiers in frame order.
  * @param {JpegAdobe | undefined} adobe - The Adobe marker, if present.
+ * @param {Object} [opts] - The optional color mode options.
+ * @param {JpegColorMode} [opts.declared] - The color space declared by the container.
+ * @param {boolean} [opts.jfif] - Whether the stream has a JFIF marker.
  * @returns {JpegColorMode | undefined} The color mode, or undefined if unsupported.
  */
 export function getJpegColorMode(
   componentsOrder: Array<number> | undefined,
-  adobe: JpegAdobe | undefined
+  adobe: JpegAdobe | undefined,
+  opts: { declared?: JpegColorMode; jfif?: boolean } = {}
 ): JpegColorMode | undefined {
   if (componentsOrder === undefined) {
     return undefined;
+  }
+  const declared = opts.declared;
+  const jfif = opts.jfif ?? false;
+  if (
+    declared !== undefined &&
+    numComponents(declared) === componentsOrder.length
+  ) {
+    switch (declared) {
+      case JpegColorMode.rgb:
+        return jfif || adobe?.transformCode === 1
+          ? JpegColorMode.yCbCr
+          : JpegColorMode.rgb;
+      case JpegColorMode.cmyk:
+        return adobe !== undefined && adobe.transformCode === 2
+          ? JpegColorMode.adobeYcck
+          : JpegColorMode.cmyk;
+      default:
+        return declared;
+    }
   }
   switch (componentsOrder.length) {
     case 1:
@@ -104,9 +148,6 @@ export function getJpegColorMode(
       }
       if (isCmykComponents(componentsOrder)) {
         return JpegColorMode.cmyk;
-      }
-      if (isRgbaComponents(componentsOrder)) {
-        return JpegColorMode.rgba;
       }
       return undefined;
     default:

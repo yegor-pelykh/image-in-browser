@@ -3,7 +3,7 @@
 import { LibError } from '../../error/lib-error.js';
 import { ExifData } from '../../exif/exif-data.js';
 import { MemoryImage } from '../../image/image.js';
-import { getJpegColorMode, JpegColorMode } from './jpeg-color-mode.js';
+import { JpegColorMode } from './jpeg-color-mode.js';
 import type { JpegData } from './jpeg-data.js';
 
 /**
@@ -40,7 +40,9 @@ export class JpegImageWriter {
 
   /**
    * Whether chroma components are upsampled with libjpeg's triangle filter.
-   * At 1/8 scale libjpeg uses box upsampling instead.
+   * At 1/8 scale box upsampling is used instead. (When scaling, libjpeg 7+
+   * and libjpeg-turbo scale chroma up in the inverse DCT, which the triangle
+   * filter at 1/2 and 1/4 scale and box upsampling at 1/8 only approximate.)
    */
   private readonly _fancyUpsampling: boolean;
 
@@ -128,7 +130,7 @@ export class JpegImageWriter {
     const width = flipWidthHeight ? this._h : this._w;
     const height = flipWidthHeight ? this._w : this._h;
 
-    const colorMode = getJpegColorMode(jpeg.frame?.componentsOrder, jpeg.adobe);
+    const colorMode = jpeg.colorMode;
     if (colorMode === undefined) {
       throw new LibError('Unsupported color mode');
     }
@@ -216,7 +218,7 @@ export class JpegImageWriter {
 
   /**
    * Upsamples the component lines for output row **y**. Returns false when a
-   * vertical neighbour row isn't decoded yet, so the caller can defer the row
+   * vertical neighbor row isn't decoded yet, so the caller can defer the row
    * until the next band.
    * @param {number} y - The output row.
    * @param {Array<Uint8Array | undefined>} [pendingLines] - Saved lines of a

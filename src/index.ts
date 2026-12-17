@@ -349,6 +349,7 @@ export {
   TiffPhotometricType,
   TiffPhotometricTypeLength,
 } from './formats/tiff/tiff-photometric-type.js';
+export { YCbCrToRgb } from './formats/tiff/tiff-ycbcr-to-rgb.js';
 
 export { VP8BandProbas } from './formats/webp/vp8-band-probas.js';
 export { VP8BitReader } from './formats/webp/vp8-bit-reader.js';

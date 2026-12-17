@@ -4,7 +4,7 @@ import { InputBuffer } from '../../common/input-buffer.js';
 import { LibError } from '../../error/lib-error.js';
 import { JpegComponentData } from './jpeg-component-data.js';
 import { JpegAdobe } from './jpeg-adobe.js';
-import { getJpegColorMode } from './jpeg-color-mode.js';
+import { getJpegColorMode, JpegColorMode } from './jpeg-color-mode.js';
 import { JpegComponent } from './jpeg-component.js';
 import { JpegFrame } from './jpeg-frame.js';
 import { JpegHuffman } from './jpeg-huffman.js';
@@ -135,6 +135,27 @@ export class JpegData {
     this._fancyUpsampling = v;
   }
 
+  /**
+   * The color space of the samples as a container such as TIFF declares it,
+   * used instead of guessing from the component identifiers. See
+   * {@link getJpegColorMode}.
+   */
+  private _declaredColorMode: JpegColorMode | undefined;
+
+  /**
+   * Gets the declared color mode of the samples.
+   */
+  public get declaredColorMode(): JpegColorMode | undefined {
+    return this._declaredColorMode;
+  }
+
+  /**
+   * Sets the declared color mode of the samples.
+   */
+  public set declaredColorMode(v: JpegColorMode | undefined) {
+    this._declaredColorMode = v;
+  }
+
   private _input!: InputBuffer<Uint8Array>;
   public get input(): InputBuffer<Uint8Array> {
     return this._input;
@@ -143,6 +164,18 @@ export class JpegData {
   private _jfif: JpegJfif | undefined;
   public get jfif(): JpegJfif | undefined {
     return this._jfif;
+  }
+
+  /**
+   * Whether the image has a JFIF marker, which sets {@link jfif}.
+   */
+  private _hasJfif = false;
+
+  /**
+   * Gets whether the image has a JFIF marker.
+   */
+  public get hasJfif(): boolean {
+    return this._hasJfif;
   }
 
   private _adobe: JpegAdobe | undefined;
@@ -252,6 +285,17 @@ export class JpegData {
    */
   public get scaledHeight(): number {
     return Math.trunc((this.height + this._scale - 1) / this._scale);
+  }
+
+  /**
+   * The color mode of the frame's components, or undefined if it's
+   * unsupported.
+   */
+  public get colorMode(): JpegColorMode | undefined {
+    return getJpegColorMode(this._frame?.componentsOrder, this._adobe, {
+      declared: this._declaredColorMode,
+      jfif: this._hasJfif,
+    });
   }
 
   /**
@@ -746,6 +790,7 @@ export class JpegData {
     jpeg.maxPixels = this._maxPixels;
     jpeg.scale = this._scale;
     jpeg.fancyUpsampling = this._fancyUpsampling;
+    jpeg.declaredColorMode = this._declaredColorMode;
     jpeg.read(bytes);
     return jpeg.getImage();
   }
@@ -985,6 +1030,7 @@ export class JpegData {
         appData.get(3) === 0x46 &&
         appData.get(4) === 0
       ) {
+        this._hasJfif = true;
         const majorVersion = appData.get(5);
         const minorVersion = appData.get(6);
         const densityUnits = appData.get(7);
@@ -1237,7 +1283,7 @@ export class JpegData {
     }
 
     const f = this._frame!;
-    const colorMode = getJpegColorMode(f.componentsOrder, this._adobe);
+    const colorMode = this.colorMode;
     if (colorMode === undefined) {
       throw new LibError(
         `Unsupported color mode (${f.components.size} components)`

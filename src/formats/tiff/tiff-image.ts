@@ -13,6 +13,9 @@ import { LibError } from '../../error/lib-error.js';
 import { ExifTagNameToID } from '../../exif/exif-tag.js';
 import { IfdValueType, IfdValueTypeSize } from '../../exif/ifd-value-type.js';
 import { MemoryImage } from '../../image/image.js';
+import { guardDecode } from '../guard-decode.js';
+import { JpegColorMode } from '../jpeg/jpeg-color-mode.js';
+import { JpegData } from '../jpeg/jpeg-data.js';
 import { JpegDecoder } from '../jpeg-decoder.js';
 import { TiffBitReader } from './tiff-bit-reader.js';
 import { TiffCompression } from './tiff-compression.js';
@@ -25,6 +28,7 @@ import {
   TiffPhotometricType,
   TiffPhotometricTypeLength,
 } from './tiff-photometric-type.js';
+import { YCbCrToRgb } from './tiff-ycbcr-to-rgb.js';
 
 /**
  * Represents a TIFF image and provides methods to decode it.
@@ -639,7 +643,32 @@ export class TiffImage {
           this._imageType = TiffImageType.bilevel;
         }
         break;
-      case TiffPhotometricType.yCbCr:
+      case TiffPhotometricType.yCbCr: {
+        this._chromaSubH = 2;
+        this._chromaSubV = 2;
+        const subTag = this._tags
+          .get(ExifTagNameToID.get('YCbCrSubSampling')!)
+          ?.read();
+        if (subTag !== undefined && subTag.length >= 2) {
+          this._chromaSubH = subTag.toInt();
+          this._chromaSubV = subTag.toInt(1);
+        }
+        const refTag = this._tags
+          .get(ExifTagNameToID.get('ReferenceBlackWhite')!)
+          ?.read();
+        if (refTag !== undefined && refTag.length >= 6) {
+          for (let i = 0; i < 6; ++i) {
+            this.yCbCrRef[i] = refTag.toDouble(i);
+          }
+        }
+        const lumaTag = this._tags
+          .get(ExifTagNameToID.get('YCbCrCoefficients')!)
+          ?.read();
+        if (lumaTag !== undefined && lumaTag.length >= 3) {
+          for (let i = 0; i < 3; ++i) {
+            this.yCbCrLuma[i] = lumaTag.toDouble(i);
+          }
+        }
         if (
           (this._compression === TiffCompression.jpeg ||
             this._compression === TiffCompression.oldJpeg) &&
@@ -648,32 +677,6 @@ export class TiffImage {
         ) {
           this._imageType = TiffImageType.rgb;
         } else {
-          this._chromaSubH = 2;
-          this._chromaSubV = 2;
-          const subTag = this._tags
-            .get(ExifTagNameToID.get('YCbCrSubSampling')!)
-            ?.read();
-          if (subTag !== undefined && subTag.length >= 2) {
-            this._chromaSubH = subTag.toInt();
-            this._chromaSubV = subTag.toInt(1);
-          }
-          const refTag = this._tags
-            .get(ExifTagNameToID.get('ReferenceBlackWhite')!)
-            ?.read();
-          if (refTag !== undefined && refTag.length >= 6) {
-            for (let i = 0; i < 6; ++i) {
-              this.yCbCrRef[i] = refTag.toDouble(i);
-            }
-          }
-          const lumaTag = this._tags
-            .get(ExifTagNameToID.get('YCbCrCoefficients')!)
-            ?.read();
-          if (lumaTag !== undefined && lumaTag.length >= 3) {
-            for (let i = 0; i < 3; ++i) {
-              this.yCbCrLuma[i] = lumaTag.toDouble(i);
-            }
-          }
-
           const validSub =
             (this._chromaSubH === 1 ||
               this._chromaSubH === 2 ||
@@ -692,6 +695,7 @@ export class TiffImage {
           }
         }
         break;
+      }
       case TiffPhotometricType.cmyk:
         if (this._bitsPerSample % 8 === 0) {
           this._imageType = TiffImageType.generic;
@@ -1307,6 +1311,43 @@ export class TiffImage {
   }
 
   /**
+   * The color space of the JPEG samples as the TIFF declares it. libtiff
+   * decodes the samples as they're stored, converting only YCbCr, rather
+   * than going by the JPEG's markers. Old-style JPEG keeps guessing from the
+   * markers, as its streams often don't match the photometric.
+   * @returns {JpegColorMode | undefined} The declared color mode, or undefined.
+   */
+  private jpegColorMode(): JpegColorMode | undefined {
+    if (this._compression !== TiffCompression.jpeg) {
+      return undefined;
+    }
+    if (this._planarConfiguration === 2) {
+      return JpegColorMode.grayscale;
+    }
+    switch (this._photometricType) {
+      case TiffPhotometricType.whiteIsZero:
+      case TiffPhotometricType.blackIsZero:
+        return this._samplesPerPixel === 1
+          ? JpegColorMode.grayscale
+          : this._samplesPerPixel === 2
+            ? JpegColorMode.grayscaleAlpha
+            : undefined;
+      case TiffPhotometricType.rgb:
+        return this._samplesPerPixel === 3
+          ? JpegColorMode.rgb
+          : this._samplesPerPixel === 4
+            ? JpegColorMode.rgba
+            : undefined;
+      case TiffPhotometricType.yCbCr:
+        return this._samplesPerPixel === 3 ? JpegColorMode.yCbCr : undefined;
+      case TiffPhotometricType.cmyk:
+        return this._samplesPerPixel === 4 ? JpegColorMode.cmyk : undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  /**
    * Decodes a JPEG strip or tile from the current input buffer offset.
    * @param {InputBuffer<Uint8Array>} p - The input buffer positioned at the tile.
    * @param {number} byteCount - The byte count of the tile.
@@ -1320,20 +1361,21 @@ export class TiffImage {
     if (this._compression === TiffCompression.jpeg) {
       data = this.jpegStream(data);
     }
-    // Old-style JPEG keeps box upsampling for compatibility.
     const fancyUpsampling = this._compression !== TiffCompression.oldJpeg;
-    return new JpegDecoder(
-      this._tileWidth * this._tileHeight,
-      1,
-      fancyUpsampling
-    ).decode({
-      bytes: data,
+    const colorMode = this.jpegColorMode();
+    return guardDecode(() => {
+      const jpeg = new JpegData();
+      jpeg.maxPixels = this._tileWidth * this._tileHeight;
+      jpeg.fancyUpsampling = fancyUpsampling;
+      jpeg.declaredColorMode = colorMode;
+      return jpeg.decodeImage(data);
     });
   }
 
   /**
    * Decodes planar-separated JPEG strips or tiles, where each component plane
-   * is encoded independently as a single-component JPEG stream.
+   * is encoded independently as a single-component JPEG stream. The chroma
+   * planes of YCbCr images are subsampled.
    * @param {InputBuffer<Uint8Array>} p - The input buffer containing the TIFF data.
    * @param {MemoryImage} image - The image to write the decoded data to.
    */
@@ -1352,6 +1394,11 @@ export class TiffImage {
     const tilesPerPlane = this._tilesX * this._tilesY;
     const isCmyk =
       this._photometricType === TiffPhotometricType.cmyk && samples === 4;
+    const isYCbCr =
+      this._photometricType === TiffPhotometricType.yCbCr &&
+      samples === 3 &&
+      image.format === Format.uint8 &&
+      image.numChannels === 3;
     const isDirect =
       !isCmyk &&
       image.format === Format.uint8 &&
@@ -1359,21 +1406,34 @@ export class TiffImage {
       (this._photometricType === TiffPhotometricType.rgb ||
         this._photometricType === TiffPhotometricType.blackIsZero ||
         this._photometricType === TiffPhotometricType.whiteIsZero);
-    if (!isCmyk && !isDirect) {
-      throw new LibError('Unsupported planar JPEG color mode');
+    if (!isCmyk && !isYCbCr && !isDirect) {
+      throw new LibError(
+        `Unsupported planar JPEG: photometric ${TiffPhotometricType[this._photometricType]}, ${samples} samples`
+      );
+    }
+    const subH = isYCbCr ? this._chromaSubH : 1;
+    const subV = isYCbCr ? this._chromaSubV : 1;
+    if (!TiffImage.validChromaSub(subH) || !TiffImage.validChromaSub(subV)) {
+      throw new LibError(`Invalid YCbCrSubSampling: ${subH} x ${subV}`);
     }
 
     const planes: Uint8Array[] = [];
     const target = isDirect ? image.data!.toUint8Array() : undefined;
-    const destStride = isDirect ? image.data!.rowStride : width;
     const destChannels = isDirect ? image.numChannels : 1;
     const invertWhite =
       this._photometricType === TiffPhotometricType.whiteIsZero;
     for (let plane = 0; plane < samples; ++plane) {
-      const dest = target ?? new Uint8Array(width * height);
+      const sh = plane > 0 ? subH : 1;
+      const sv = plane > 0 ? subV : 1;
+      const planeWidth = Math.trunc((width + sh - 1) / sh);
+      const planeHeight = Math.trunc((height + sv - 1) / sv);
+      const planeTileWidth = Math.trunc((this._tileWidth + sh - 1) / sh);
+      const planeTileHeight = Math.trunc((this._tileHeight + sv - 1) / sv);
+      const dest = target ?? new Uint8Array(planeWidth * planeHeight);
       if (!isDirect) {
         planes.push(dest);
       }
+      const destStride = isDirect ? image.data!.rowStride : planeWidth;
       const destChannel = isDirect ? plane : 0;
       for (let tileY = 0, ti = 0; tileY < this._tilesY; ++tileY) {
         for (let tileX = 0; tileX < this._tilesX; ++tileX, ++ti) {
@@ -1388,10 +1448,14 @@ export class TiffImage {
           if (tile === undefined) {
             continue;
           }
-          const outX = tileX * this._tileWidth;
-          const outY = tileY * this._tileHeight;
-          const copyW = Math.min(tile.width, this._tileWidth, width - outX);
-          const copyH = Math.min(tile.height, this._tileHeight, height - outY);
+          const outX = Math.trunc((tileX * this._tileWidth) / sh);
+          const outY = Math.trunc((tileY * this._tileHeight) / sv);
+          const copyW = Math.min(tile.width, planeTileWidth, planeWidth - outX);
+          const copyH = Math.min(
+            tile.height,
+            planeTileHeight,
+            planeHeight - outY
+          );
           const tileData = tile.data!.toUint8Array();
           const tileStride = tile.data!.rowStride;
           const tileChannels = tile.numChannels;
@@ -1423,7 +1487,42 @@ export class TiffImage {
           image.setPixelRgb(px, py, rgb[0], rgb[1], rgb[2]);
         }
       }
+    } else if (isYCbCr) {
+      const lum = planes[0];
+      const cbPlane = planes[1];
+      const crPlane = planes[2];
+      const chromaWidth = Math.trunc((width + subH - 1) / subH);
+      const yc = new YCbCrToRgb(this.yCbCrRef, this.yCbCrLuma);
+      const out = image.data!.toUint8Array();
+      const stride = image.data!.rowStride;
+      for (let py = 0; py < height; ++py) {
+        const chromaRow = Math.trunc(py / subV) * chromaWidth;
+        let li = py * width;
+        let di = py * stride;
+        for (let px = 0; px < width; ++px, ++li, di += 3) {
+          const ci = chromaRow + Math.trunc(px / subH);
+          const cb = (cbPlane[ci] - yc.cbBlack) * yc.cbScale;
+          const cr = (crPlane[ci] - yc.crBlack) * yc.crScale;
+          const l = (lum[li] - yc.yBlack) * yc.yScale;
+          out[di] = MathUtils.clamp(Math.round(l + yc.crToR * cr), 0, 255);
+          out[di + 1] = MathUtils.clamp(
+            Math.round(l - yc.cbToG * cb - yc.crToG * cr),
+            0,
+            255
+          );
+          out[di + 2] = MathUtils.clamp(Math.round(l + yc.cbToB * cb), 0, 255);
+        }
+      }
     }
+  }
+
+  /**
+   * Checks if a YCbCr chroma subsampling factor is supported.
+   * @param {number} s - The subsampling factor.
+   * @returns {boolean} True if supported.
+   */
+  private static validChromaSub(s: number): boolean {
+    return s === 1 || s === 2 || s === 4;
   }
 
   /**
@@ -1446,7 +1545,9 @@ export class TiffImage {
   }
 
   /**
-   * Parses a JPEGTables stream (SOI, table segments, EOI).
+   * Parses a JPEGTables stream (SOI, table segments, EOI). If the stream
+   * ends without an EOI, or with a damaged segment, the segments before it
+   * are used.
    *
    * @param {Uint8Array} tables - The JPEGTables tag data.
    * @returns {Uint8Array | undefined} The table segments without SOI/EOI, or undefined if invalid.
@@ -1459,7 +1560,7 @@ export class TiffImage {
     let pos = 2;
     while (pos + 1 < tables.length) {
       if (tables[pos] !== 0xff) {
-        return undefined;
+        break;
       }
       const markerStart = pos;
       let markerPos = pos + 1;
@@ -1467,26 +1568,28 @@ export class TiffImage {
         markerPos++;
       }
       if (markerPos >= tables.length) {
-        return undefined;
+        break;
       }
       const marker = tables[markerPos];
       if (marker === 0xd9) {
-        return tables.subarray(2, markerStart);
+        break;
       }
       if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         pos = markerPos + 1;
         continue;
       }
       if (markerPos + 2 >= tables.length) {
-        return undefined;
+        pos = markerStart;
+        break;
       }
       const length = (tables[markerPos + 1] << 8) | tables[markerPos + 2];
       if (length < 2 || markerPos + 1 + length > tables.length) {
-        return undefined;
+        pos = markerStart;
+        break;
       }
       pos = markerPos + 1 + length;
     }
-    return undefined;
+    return pos > 2 ? tables.subarray(2, pos) : undefined;
   }
 
   /**
@@ -1596,23 +1699,17 @@ export class TiffImage {
       throw new LibError(`Unsupported Compression Type: ${this._compression}`);
     }
 
-    const ref = this.yCbCrRef;
-    const yBlack = ref[0];
-    const cbBlack = ref[2];
-    const crBlack = ref[4];
-    const yRange = ref[1] - ref[0];
-    const cbRange = ref[3] - ref[2];
-    const crRange = ref[5] - ref[4];
-    const yScale = 255 / (yRange !== 0 ? yRange : 1);
-    const cbScale = 127 / (cbRange !== 0 ? cbRange : 1);
-    const crScale = 127 / (crRange !== 0 ? crRange : 1);
-    const lumaRed = this.yCbCrLuma[0];
-    const lumaGreen = this.yCbCrLuma[1];
-    const lumaBlue = this.yCbCrLuma[2];
-    const crToR = 2 - 2 * lumaRed;
-    const cbToB = 2 - 2 * lumaBlue;
-    const cbToG = (lumaBlue * cbToB) / lumaGreen;
-    const crToG = (lumaRed * crToR) / lumaGreen;
+    const yc = new YCbCrToRgb(this.yCbCrRef, this.yCbCrLuma);
+    const yBlack = yc.yBlack;
+    const cbBlack = yc.cbBlack;
+    const crBlack = yc.crBlack;
+    const yScale = yc.yScale;
+    const cbScale = yc.cbScale;
+    const crScale = yc.crScale;
+    const crToR = yc.crToR;
+    const cbToB = yc.cbToB;
+    const cbToG = yc.cbToG;
+    const crToG = yc.crToG;
 
     const dataSize = data.length;
     let di = 0;
