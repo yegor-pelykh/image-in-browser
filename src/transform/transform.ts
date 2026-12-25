@@ -10,7 +10,6 @@ import { MemoryImage } from '../image/image.js';
 import { ImageUtils } from '../image/image-utils.js';
 import type { Pixel } from '../image/pixel.js';
 import { FlipDirection } from './flip-direction.js';
-import { CubicRows } from './cubic-rows.js';
 import { TrimSide } from './trim-side.js';
 import { Rectangle } from '../common/rectangle.js';
 import { Draw } from '../draw/draw.js';
@@ -31,8 +30,14 @@ import {
   orientedWidth,
   resizeBytes,
   resizeDownAverageAlpha,
-  resizeDownLinearAlpha,
 } from './resize-bytes.js';
+import {
+  canResizeFilteredInPlace,
+  resizeFiltered,
+  resizeFilteredInPlace,
+  usesFilteredResize,
+} from './resize-filtered.js';
+import { hasMixedFrameSizes, largestFrame } from '../common/frame-sizes.js';
 import {
   linearColor,
   linearRgbCopy,
@@ -56,6 +61,22 @@ export interface CopyCropCircleOptions extends TransformOptions {
   radius?: number;
   /** The center point of the circle. */
   center?: Point;
+  /** Whether to apply antialiasing. */
+  antialias?: boolean;
+}
+
+/**
+ * Interface for copy crop squircle options.
+ */
+export interface CopyCropSquircleOptions extends TransformOptions {
+  /** The width and height of the squircle. */
+  size?: number;
+  /** The X coordinate of the center. */
+  centerX?: number;
+  /** The Y coordinate of the center. */
+  centerY?: number;
+  /** The corner exponent of the superellipse. */
+  exponent?: number;
   /** Whether to apply antialiasing. */
   antialias?: boolean;
 }
@@ -142,6 +163,8 @@ export interface CopyResizeOptionsUsingWidth extends TransformOptions {
   backgroundColor?: Color;
   /** Whether to blend as linear light. */
   linearBlend?: boolean;
+  /** Whether to scale other frames proportionally to the largest frame. */
+  proportionalResize?: boolean;
 }
 
 /**
@@ -160,6 +183,8 @@ export interface CopyResizeOptionsUsingHeight extends TransformOptions {
   backgroundColor?: Color;
   /** Whether to blend as linear light. */
   linearBlend?: boolean;
+  /** Whether to scale other frames proportionally to the largest frame. */
+  proportionalResize?: boolean;
 }
 
 /**
@@ -212,6 +237,80 @@ export interface ResizeOptions extends TransformOptions {
   interpolation?: Interpolation;
   /** Whether to blend as linear light. */
   linearBlend?: boolean;
+  /** Whether to scale other frames proportionally to the largest frame. */
+  proportionalResize?: boolean;
+}
+
+/**
+ * Size of **frame** once its EXIF orientation is applied.
+ * @param {MemoryImage} frame - The frame to measure.
+ * @returns {number[]} The oriented width and height.
+ */
+function bakedSize(frame: MemoryImage): number[] {
+  const orientation = frame.exifData.imageIfd.orientation ?? 1;
+  return [
+    orientedWidth(frame, orientation),
+    orientedHeight(frame, orientation),
+  ];
+}
+
+/**
+ * Resizes each frame of **src** on its own when the frames have different
+ * sizes.
+ * @param {MemoryImage} src - The image to resize.
+ * @param {number} [width] - The destination width.
+ * @param {number} [height] - The destination height.
+ * @param {boolean} [maintainAspect] - Whether to maintain the aspect ratio.
+ * @param {Color} [backgroundColor] - The background color to use.
+ * @param {Interpolation} interpolation - The interpolation method.
+ * @param {boolean} linearBlend - Whether to blend as linear light.
+ * @param {boolean} proportionalResize - Whether to scale frames proportionally.
+ * @returns {MemoryImage} The resized image.
+ */
+function resizeMixedFrames(
+  src: MemoryImage,
+  width: number | undefined,
+  height: number | undefined,
+  maintainAspect: boolean | undefined,
+  backgroundColor: Color | undefined,
+  interpolation: Interpolation,
+  linearBlend: boolean,
+  proportionalResize: boolean
+): MemoryImage {
+  const [refWidth, refHeight] = bakedSize(
+    proportionalResize ? largestFrame(src) : src
+  );
+  let outHeight = height;
+  let outWidth = width;
+  if (outHeight === undefined || outHeight <= 0) {
+    outHeight = Math.round(width! * (refHeight / refWidth));
+  }
+  if (outWidth === undefined || outWidth <= 0) {
+    outWidth = Math.round(outHeight * (refWidth / refHeight));
+  }
+
+  let firstFrame: MemoryImage | undefined = undefined;
+  for (const frame of src.frames) {
+    let w = outWidth;
+    let h = outHeight;
+    if (proportionalResize) {
+      const [frameWidth, frameHeight] = bakedSize(frame);
+      w = Math.max(1, Math.round((outWidth * frameWidth) / refWidth));
+      h = Math.max(1, Math.round((outHeight * frameHeight) / refHeight));
+    }
+    const dst = Transform.copyResize({
+      image: frame.numFrames > 1 ? MemoryImage.from(frame, true) : frame,
+      width: w,
+      height: h,
+      maintainAspect: maintainAspect,
+      backgroundColor: backgroundColor,
+      interpolation: interpolation,
+      linearBlend: linearBlend,
+    });
+    firstFrame?.addFrame(dst);
+    firstFrame ??= dst;
+  }
+  return firstFrame!;
 }
 
 /**
@@ -533,6 +632,7 @@ export abstract class Transform {
       let frame = image.frames[i];
       if (radius > 0 && frame.hasPalette) {
         frame = frame.convert({
+          format: frame.palette!.format,
           numChannels: frame.numChannels,
           skipAnimation: true,
         });
@@ -662,6 +762,7 @@ export abstract class Transform {
     image = withoutLaterPalettes(image);
     if (image.hasPalette) {
       image = image.convert({
+        format: image.palette!.format,
         numChannels: 4,
       });
     }
@@ -700,6 +801,105 @@ export abstract class Transform {
           } else {
             dst.setPixel(xi, yi, p);
           }
+        }
+      }
+    }
+
+    return firstFrame!;
+  }
+
+  /**
+   * Returns a copy of **image** cropped to a squircle, the rounded square used
+   * for app icons.
+   *
+   * The result is **size** x **size** pixels, centered at **centerX** and
+   * **centerY**. Pixels outside the squircle are transparent, which needs an
+   * image with an alpha channel. They are black otherwise.
+   *
+   * @param {CopyCropSquircleOptions} opt - The options for the crop.
+   * @returns {MemoryImage} The cropped image.
+   * @throws {LibError} If the size or exponent is not positive.
+   */
+  public static copyCropSquircle(opt: CopyCropSquircleOptions): MemoryImage {
+    let src = opt.image;
+    const size = opt.size ?? Math.min(src.width, src.height);
+    if (size < 1) {
+      throw new LibError('Invalid size');
+    }
+    const exponent = opt.exponent ?? 5;
+    if (!(exponent > 0)) {
+      throw new LibError('Invalid exponent');
+    }
+    const antialias = opt.antialias ?? true;
+
+    const centerX = opt.centerX;
+    const centerY = opt.centerY;
+    const left =
+      centerX === undefined
+        ? Math.trunc((src.width - size) / 2)
+        : centerX - Math.trunc(size / 2);
+    const top =
+      centerY === undefined
+        ? Math.trunc((src.height - size) / 2)
+        : centerY - Math.trunc(size / 2);
+
+    src = withoutLaterPalettes(src);
+    if (src.hasPalette) {
+      src = src.convert({
+        format: src.palette!.format,
+        numChannels: 4,
+      });
+    }
+
+    const samples = antialias ? 8 : 1;
+    const terms = new Float64Array(size * samples);
+    for (let i = 0; i < terms.length; ++i) {
+      const v = (2 * i + 1) / terms.length - 1;
+      terms[i] = Math.pow(Math.abs(v), exponent);
+    }
+
+    const coverage = (x: number, y: number): number => {
+      const x1 = x * samples;
+      const y1 = y * samples;
+      const x2 = x1 + samples - 1;
+      const y2 = y1 + samples - 1;
+      if (
+        Math.max(terms[x1], terms[x2]) + Math.max(terms[y1], terms[y2]) <=
+        1
+      ) {
+        return 1;
+      }
+      let count = 0;
+      for (let sy = y1; sy <= y2; ++sy) {
+        for (let sx = x1; sx <= x2; ++sx) {
+          if (terms[sx] + terms[sy] <= 1) {
+            count++;
+          }
+        }
+      }
+      return count / (samples * samples);
+    };
+
+    let firstFrame: MemoryImage | undefined = undefined;
+    for (const frame of src.frames) {
+      const dst = MemoryImage.fromResized(frame, size, size, true);
+      firstFrame?.addFrame(dst);
+      firstFrame ??= dst;
+
+      for (const p of dst) {
+        const x = left + p.x;
+        const y = top + p.y;
+        if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) {
+          continue;
+        }
+        const a = coverage(p.x, p.y);
+        if (a === 0) {
+          continue;
+        }
+        const sp = frame.getPixel(x, y);
+        p.set(sp);
+        if (a !== 1) {
+          p.a = sp.a * a;
         }
       }
     }
@@ -779,7 +979,7 @@ export abstract class Transform {
       new MemoryImage({
         width: newWidth!,
         height: newHeight!,
-        format: opt.image.format,
+        format: srcConverted.format,
         numChannels: srcConverted.numChannels,
       });
 
@@ -976,9 +1176,9 @@ export abstract class Transform {
       }
       firstFrame ??= dst;
       for (let y = 0; y < dst.height; ++y) {
-        const v = y / (dst.height - 1);
+        const v = dst.height > 1 ? y / (dst.height - 1) : 0.5;
         for (let x = 0; x < dst.width; ++x) {
-          const u = x / (dst.width - 1);
+          const u = dst.width > 1 ? x / (dst.width - 1) : 0.5;
           // bilinear interpolation
           const srcPixelCoord = opt.topLeft
             .mul(1 - u)
@@ -1040,6 +1240,19 @@ export abstract class Transform {
 
     if (opt.width === undefined && opt.height === undefined) {
       throw new LibError('Invalid size. Please specify the width or height.');
+    }
+
+    if (hasMixedFrameSizes(src)) {
+      return resizeMixedFrames(
+        src,
+        opt.width,
+        opt.height,
+        maintainAspect,
+        opt.backgroundColor,
+        interpolation,
+        opt.linearBlend ?? false,
+        opt.proportionalResize ?? true
+      );
     }
 
     if (
@@ -1173,6 +1386,24 @@ export abstract class Transform {
 
       if (maintainAspect && opt.backgroundColor !== undefined) {
         dst.clear(opt.backgroundColor);
+      }
+
+      if (usesFilteredResize(interpolation, dx, dy)) {
+        resizeFiltered(
+          frame,
+          dst,
+          interpolation,
+          x1,
+          y1,
+          w,
+          h,
+          dx,
+          dy,
+          0,
+          0,
+          orientation
+        );
+        continue;
       }
 
       if (
@@ -1460,14 +1691,20 @@ export abstract class Transform {
   public static copyResizeCropSquare(
     opt: CopyResizeCropSquareOptions
   ): MemoryImage {
-    const src = withoutLaterPalettes(opt.image);
     let interpolation = opt.interpolation ?? Interpolation.nearest;
     const radius = opt.radius ?? 0;
-    const antialias = opt.antialias ?? true;
+    const antialias = opt.antialias ?? false;
 
     if (opt.size <= 0) {
       throw new LibError('Invalid size.');
     }
+
+    if (interpolation === Interpolation.average) {
+      interpolation = Interpolation.linear;
+    }
+
+    const src =
+      radius > 0 ? withoutPalettes(opt.image) : withoutLaterPalettes(opt.image);
 
     if (
       opt.linearBlend &&
@@ -1486,43 +1723,58 @@ export abstract class Transform {
       );
     }
 
-    // You can't interpolate index pixels
     if (src.hasPalette) {
       interpolation = Interpolation.nearest;
     }
 
-    let height = opt.size;
-    let width = opt.size;
-    if (src.width < src.height) {
-      height = Math.trunc(opt.size * (src.height / src.width));
-    } else if (src.width > src.height) {
-      width = Math.trunc(opt.size * (src.width / src.height));
-    }
-
-    const dy = src.height / height;
-    const dx = src.width / width;
-
-    const xOffset = Math.trunc((width - opt.size) / 2);
-    const yOffset = Math.trunc((height - opt.size) / 2);
-
-    const scaleX =
-      interpolation === Interpolation.nearest
-        ? new Int32Array(opt.size)
-        : undefined;
-
-    if (scaleX !== undefined) {
-      for (let x = 0; x < opt.size; ++x) {
-        scaleX[x] = Math.trunc((x + xOffset) * dx);
-      }
-    }
-
     let firstFrame: MemoryImage | undefined = undefined;
     for (const frame of src.frames) {
+      let height = opt.size;
+      let width = opt.size;
+      if (frame.width < frame.height) {
+        height = Math.trunc(opt.size * (frame.height / frame.width));
+      } else if (frame.width > frame.height) {
+        width = Math.trunc(opt.size * (frame.width / frame.height));
+      }
+
+      const dy = frame.height / height;
+      const dx = frame.width / width;
+
+      const xOffset = Math.trunc((width - opt.size) / 2);
+      const yOffset = Math.trunc((height - opt.size) / 2);
+
+      const scaleX =
+        interpolation === Interpolation.nearest
+          ? new Int32Array(opt.size)
+          : undefined;
+
+      if (scaleX !== undefined) {
+        for (let x = 0; x < opt.size; ++x) {
+          scaleX[x] = Math.trunc((x + xOffset) * dx);
+        }
+      }
+
       const dst = MemoryImage.fromResized(frame, opt.size, opt.size, true);
       firstFrame?.addFrame(dst);
       firstFrame ??= dst;
 
-      // Rounded corners
+      const isFiltered = usesFilteredResize(interpolation, dx, dy);
+      if (isFiltered) {
+        resizeFiltered(
+          frame,
+          dst,
+          interpolation,
+          0,
+          0,
+          opt.size,
+          opt.size,
+          dx,
+          dy,
+          xOffset * dx,
+          yOffset * dy
+        );
+      }
+
       if (radius > 0) {
         const rad = Math.round(radius);
         const rad2 = rad * rad;
@@ -1573,7 +1825,9 @@ export abstract class Transform {
             }
           }
 
-          if (interpolation === Interpolation.nearest) {
+          if (isFiltered) {
+            p.a *= a;
+          } else if (interpolation === Interpolation.nearest) {
             const sy = Math.trunc((p.y + yOffset) * dy);
             const sp = frame.getPixel(scaleX![p.x], sy);
             p.setRgba(sp.r, sp.g, sp.b, sp.a * a);
@@ -1586,6 +1840,10 @@ export abstract class Transform {
           }
         }
 
+        continue;
+      }
+
+      if (isFiltered) {
         continue;
       }
 
@@ -2011,6 +2269,19 @@ export abstract class Transform {
       throw new LibError('Invalid size');
     }
 
+    if (hasMixedFrameSizes(src)) {
+      return resizeMixedFrames(
+        src,
+        width,
+        height,
+        maintainAspect,
+        opt.backgroundColor,
+        interpolation,
+        opt.linearBlend ?? false,
+        opt.proportionalResize ?? true
+      );
+    }
+
     if (
       opt.linearBlend &&
       interpolation !== Interpolation.nearest &&
@@ -2113,11 +2384,10 @@ export abstract class Transform {
       width <= src.width &&
       height <= src.height &&
       uint8Frames;
-    const bufferedCubic =
-      interpolation === Interpolation.cubic &&
-      uint8Downscale &&
-      (!maintainAspect ||
-        (opt.backgroundColor === undefined && w === width && h === height));
+    const isFiltered =
+      interpolation === Interpolation.linear ||
+      interpolation === Interpolation.cubic ||
+      interpolation === Interpolation.lanczos;
     const nearestBytes =
       interpolation === Interpolation.nearest &&
       uint8Frames &&
@@ -2182,7 +2452,10 @@ export abstract class Transform {
     if (
       width > src.width ||
       height > src.height ||
-      (interpolation === Interpolation.cubic && !bufferedCubic) ||
+      (isFiltered &&
+        !(
+          uniqueData && src.frames.every((f) => canResizeFilteredInPlace(f))
+        )) ||
       (maintainAspect && (x1 !== 0 || y1 !== 0 || w !== width || h !== height))
     ) {
       return Transform.copyResize({
@@ -2195,14 +2468,20 @@ export abstract class Transform {
       });
     }
 
+    if (isFiltered) {
+      for (const frame of src.frames) {
+        resizeFilteredInPlace(frame, width, height, interpolation);
+      }
+      return src;
+    }
+
     if (
       uint8Downscale &&
       x1 === 0 &&
       y1 === 0 &&
       w === width &&
       h === height &&
-      !(maintainAspect && opt.backgroundColor !== undefined) &&
-      interpolation !== Interpolation.cubic
+      !(maintainAspect && opt.backgroundColor !== undefined)
     ) {
       for (const frame of src.frames) {
         Transform.resizeDownBytes(frame, width, height, interpolation);
@@ -2328,26 +2607,6 @@ export abstract class Transform {
             }
           }
         }
-      } else {
-        const rows = bufferedCubic ? new CubicRows(frame) : undefined;
-        const sampler = rows ?? frame;
-        for (let y = 0; y < h; ++y) {
-          const sy2 = y * dy;
-          rows?.prepare(Math.trunc(sy2));
-          for (let x = 0; x < w; ++x) {
-            const sx2 = x * dx;
-            const p = sampler.getPixelInterpolate(
-              x1 + sx2,
-              y1 + sy2,
-              interpolation
-            );
-            dst.data!.width = width;
-            dst.data!.height = height;
-            dst.setPixel(x, y, p);
-            dst.data!.width = origWidth;
-            dst.data!.height = origHeight;
-          }
-        }
       }
 
       dst.data!.width = width;
@@ -2384,13 +2643,6 @@ export abstract class Transform {
 
     if (nc % 2 === 0 && interpolation === Interpolation.average) {
       resizeDownAverageAlpha(bytes, sw, nc, width, height, dx, dy);
-      frame.data!.width = width;
-      frame.data!.height = height;
-      return;
-    }
-
-    if (nc % 2 === 0 && interpolation === Interpolation.linear) {
-      resizeDownLinearAlpha(bytes, sw, sh, nc, width, height, dx, dy);
       frame.data!.width = width;
       frame.data!.height = height;
       return;
@@ -2451,40 +2703,9 @@ export abstract class Transform {
         break;
       }
       case Interpolation.linear:
-        // As Image.getPixelLinear: taps past the right or bottom edge use the
-        // center pixel.
-        for (let y = 0; y < height; ++y) {
-          const fy = y * dy;
-          const iy = Math.trunc(fy);
-          const ky = fy - iy;
-          const ny = iy + 1;
-          const r0 = iy * sw;
-          const r1 = ny * sw;
-          for (let x = 0; x < width; ++x) {
-            const fx = x * dx;
-            const ix = Math.trunc(fx);
-            const kx = fx - ix;
-            const nx = ix + 1;
-            const cc = (r0 + ix) * nc;
-            const cn = ny >= sh ? cc : (r1 + ix) * nc;
-            const nc0 = nx >= sw ? cc : (r0 + nx) * nc;
-            const nn = nx >= sw || ny >= sh ? cc : (r1 + nx) * nc;
-            for (let c = 0; c < nc; ++c) {
-              const icc = bytes[cc + c];
-              const inc = bytes[nc0 + c];
-              const icn = bytes[cn + c];
-              const inn = bytes[nn + c];
-              const v =
-                icc +
-                kx * (inc - icc + ky * (icc + inn - icn - inc)) +
-                ky * (icn - icc);
-              bytes[di++] = v < 0 ? 0 : v > 255 ? 255 : Math.trunc(v);
-            }
-          }
-        }
-        break;
       case Interpolation.cubic:
-        throw new LibError('cubic is not supported');
+      case Interpolation.lanczos:
+        throw new LibError(`${Interpolation[interpolation]} is not supported`);
     }
     frame.data!.width = width;
     frame.data!.height = height;

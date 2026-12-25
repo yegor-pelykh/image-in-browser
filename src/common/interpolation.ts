@@ -23,4 +23,10 @@ export enum Interpolation {
    * Averages the colors of the neighboring pixels. Balanced speed and quality.
    */
   average,
+
+  /**
+   * Blends a wide area of neighboring pixels with a Lanczos filter when
+   * resizing. Slowest, sharpest result. Other operations use cubic.
+   */
+  lanczos,
 }

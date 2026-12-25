@@ -332,75 +332,57 @@ describe('Transform resize overlap', () => {
     expectNearest(dst, 4, 4);
   });
 
-  test('cubic downscale reads every sample from the original image', () => {
-    const src = pattern();
-    const originalData = src.data;
-    const expected = new MemoryImage({ width: 7, height: 7 });
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 7; x++) {
-        expected.setPixel(x, y, src.getPixelCubic(x * (8 / 7), y * (8 / 7)));
-      }
-    }
-    const dst = Transform.resize({
-      image: src,
-      width: 7,
-      height: 7,
-      interpolation: Interpolation.cubic,
-    });
-    expectBytesEqual(
-      dst.getBytes().subarray(0, 7 * 7 * 3),
-      expected.getBytes()
-    );
-    expect(dst === src).toBe(true);
-    expect(dst.data).toBe(originalData);
-    expect([src.width, src.height]).toEqual([7, 7]);
-  });
-
-  test('buffered cubic matches copyResize across small dimensions', () => {
-    for (let sw = 1; sw <= 10; sw++) {
-      for (let sh = 1; sh <= 10; sh++) {
-        for (let w = 1; w <= sw; w++) {
-          for (let h = 1; h <= sh; h++) {
-            for (let channels = 1; channels <= 4; channels++) {
-              const src = new MemoryImage({
-                width: sw,
-                height: sh,
-                numChannels: channels,
-              });
-              for (const p of src) {
-                p.setRgba(
-                  (p.x * 71 + p.y * 19) % 256,
-                  (p.x * 13 + p.y * 97) % 256,
-                  (p.x * 41 + p.y * 37) % 256,
-                  (p.x * 29 + p.y * 53) % 256
+  for (const interpolation of [
+    Interpolation.linear,
+    Interpolation.cubic,
+    Interpolation.lanczos,
+  ]) {
+    test(`in-place ${Interpolation[interpolation]} matches copyResize at small sizes`, () => {
+      for (let sw = 1; sw <= 10; sw++) {
+        for (let sh = 1; sh <= 10; sh++) {
+          for (let w = 1; w <= sw; w++) {
+            for (let h = 1; h <= sh; h++) {
+              for (let channels = 1; channels <= 4; channels++) {
+                const src = new MemoryImage({
+                  width: sw,
+                  height: sh,
+                  numChannels: channels,
+                });
+                for (const p of src) {
+                  p.setRgba(
+                    (p.x * 71 + p.y * 19) % 256,
+                    (p.x * 13 + p.y * 97) % 256,
+                    (p.x * 41 + p.y * 37) % 256,
+                    (p.x * 29 + p.y * 53) % 256
+                  );
+                }
+                const expected = Transform.copyResize({
+                  image: src,
+                  width: w,
+                  height: h,
+                  interpolation,
+                });
+                const data = src.data;
+                const dst = Transform.resize({
+                  image: src,
+                  width: w,
+                  height: h,
+                  interpolation,
+                });
+                expectBytesEqual(
+                  dst.getBytes().subarray(0, w * h * channels),
+                  expected.getBytes(),
+                  `${sw} x ${sh} -> ${w} x ${h}, channels=${channels}`
                 );
+                expect(dst === src).toBe(true);
+                expect(dst.data).toBe(data);
               }
-              const expected = Transform.copyResize({
-                image: src,
-                width: w,
-                height: h,
-                interpolation: Interpolation.cubic,
-              });
-              const data = src.data;
-              const dst = Transform.resize({
-                image: src,
-                width: w,
-                height: h,
-                interpolation: Interpolation.cubic,
-              });
-              expectBytesEqual(
-                dst.getBytes().subarray(0, w * h * channels),
-                expected.getBytes(),
-                `${sw} x ${sh} -> ${w} x ${h}, channels=${channels}`
-              );
-              expect(dst === src).toBe(true);
-              expect(dst.data).toBe(data);
             }
           }
         }
       }
-    }
-  });
+    });
+  }
 
   test('buffered cubic preserves animation and uses one buffer per frame', () => {
     const src = pattern();
@@ -434,7 +416,7 @@ describe('Transform resize overlap', () => {
     }
   });
 
-  test('cubic keeps copy fallback for aspect handling and non-uint8', () => {
+  test('cubic falls back for letterboxing and shrinks uint16 in place', () => {
     for (const src of [
       pattern(),
       (() => {
@@ -462,9 +444,12 @@ describe('Transform resize overlap', () => {
         maintainAspect: aspect,
         interpolation: Interpolation.cubic,
       });
-      expect(dst === src).toBe(false);
-      expect([src.width, src.height]).toEqual([8, 8]);
-      expectBytesEqual(dst.getBytes(), expected.getBytes());
+      expect(dst === src).toBe(!aspect);
+      expect([src.width, src.height]).toEqual(aspect ? [8, 8] : [7, 5]);
+      const bytes = expected.getBytes();
+      expect(Array.from(dst.getBytes().subarray(0, bytes.length))).toEqual(
+        Array.from(bytes)
+      );
     }
   });
 

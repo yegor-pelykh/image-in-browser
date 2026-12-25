@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   ColorRgba8,
+  Filter,
   FlipDirection,
   Format,
   Interpolation,
@@ -21,6 +22,7 @@ import {
 const operations = new Map<string, (image: MemoryImage) => MemoryImage>([
   ['trim', (image) => Transform.trim({ image, mode: TrimMode.transparent })],
   ['copyCropCircle', (image) => Transform.copyCropCircle({ image })],
+  ['copyCropSquircle', (image) => Transform.copyCropSquircle({ image })],
   ['copyRotate 90', (image) => Transform.copyRotate({ image, angle: 90 })],
   ['copyRotate 180', (image) => Transform.copyRotate({ image, angle: 180 })],
   ['copyRotate 270', (image) => Transform.copyRotate({ image, angle: 270 })],
@@ -126,6 +128,7 @@ const operations = new Map<string, (image: MemoryImage) => MemoryImage>([
       }),
   ],
   ['resize', (image) => Transform.resize({ image, width: 33 })],
+  ['barrelDistortion', (image) => Filter.barrelDistortion({ image })],
 ]);
 
 /**
@@ -191,6 +194,8 @@ describe('Transform animation frames', () => {
     (image: MemoryImage) => MemoryImage
   >([
     ['copyCropCircle', (image) => Transform.copyCropCircle({ image })],
+    ['copyCropSquircle', (image) => Transform.copyCropSquircle({ image })],
+    ['barrelDistortion', (image) => Filter.barrelDistortion({ image })],
     [
       'copyResizeCropSquare with radius',
       (image) => Transform.copyResizeCropSquare({ image, size: 16, radius: 4 }),

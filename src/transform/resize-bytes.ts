@@ -757,64 +757,6 @@ export function resizeDownAverageAlpha(
 }
 
 /**
- * Downscales **bytes** of 2 or 4 channels linearly in place for resize, using
- * the center pixel as the tap outside the right or bottom edge, as
- * {@link MemoryImage.getPixelLinear} does.
- * @param {Uint8Array} bytes - The image bytes.
- * @param {number} sourceWidth - The source width.
- * @param {number} sourceHeight - The source height.
- * @param {number} channels - The number of channels.
- * @param {number} width - The destination width.
- * @param {number} height - The destination height.
- * @param {number} stepX - The source X step per destination X.
- * @param {number} stepY - The source Y step per destination Y.
- */
-export function resizeDownLinearAlpha(
-  bytes: Uint8Array,
-  sourceWidth: number,
-  sourceHeight: number,
-  channels: number,
-  width: number,
-  height: number,
-  stepX: number,
-  stepY: number
-): void {
-  let outOffset = 0;
-  for (let y = 0; y < height; ++y) {
-    const sourceY = y * stepY;
-    const floorY = Math.trunc(sourceY);
-    const fractionY = sourceY - floorY;
-    const rowStart = floorY * sourceWidth;
-    const nextRowStart = rowStart + sourceWidth;
-    const hasNextRow = floorY + 1 < sourceHeight;
-
-    for (let x = 0; x < width; ++x) {
-      const sourceX = x * stepX;
-      const floorX = Math.trunc(sourceX);
-      const hasNextColumn = floorX + 1 < sourceWidth;
-      const center = (rowStart + floorX) * channels;
-      const right = hasNextColumn ? center + channels : center;
-      const below = hasNextRow ? (nextRowStart + floorX) * channels : center;
-      const diagonal = hasNextColumn && hasNextRow ? below + channels : center;
-
-      blendLinearAlphaPixel(
-        bytes,
-        center,
-        right,
-        below,
-        diagonal,
-        sourceX - floorX,
-        fractionY,
-        bytes,
-        outOffset,
-        channels
-      );
-      outOffset += channels;
-    }
-  }
-}
-
-/**
  * Adds a row of source pixels to the channel sums.
  * @param {Uint8Array} src - The source data.
  * @param {number} si - The source byte offset.

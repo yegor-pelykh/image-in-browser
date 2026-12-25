@@ -1350,6 +1350,7 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
       case Interpolation.average:
         return this.getPixelLinear(fx, fy);
       case Interpolation.cubic:
+      case Interpolation.lanczos:
         return this.getPixelCubic(fx, fy);
     }
     throw new LibError('Unknown Interpolation mode.');
