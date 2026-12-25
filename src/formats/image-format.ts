@@ -6,6 +6,8 @@
 export enum ImageFormat {
   /** Bitmap image format */
   bmp,
+  /** Farbfeld image format */
+  farbfeld,
   /** Graphics Interchange Format */
   gif,
   /** Icon image format */

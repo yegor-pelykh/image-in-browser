@@ -8,6 +8,7 @@ import {
   BmpDecoder,
   ColorRgb8,
   Crc32,
+  FarbfeldDecoder,
   GifDecoder,
   IccProfile,
   IccProfileCompression,
@@ -33,6 +34,7 @@ import {
   decodeTiff,
   deflateZlib,
   encodeBmp,
+  encodeFarbfeld,
   encodeGif,
   encodeIco,
   encodeJpg,
@@ -133,6 +135,7 @@ describe('Format: malformed input', () => {
       encodeTga({ image: small }),
       encodeIco({ image: small }),
       encodePvr({ image: small }),
+      encodeFarbfeld({ image: small }),
       new Uint8Array([0x76, 0x2f, 0x31, 0x01, 2]),
       new Uint8Array(Array.from('8BPS', (c) => c.charCodeAt(0))),
     ];
@@ -144,6 +147,7 @@ describe('Format: malformed input', () => {
       () => new TiffDecoder(),
       () => new PsdDecoder(),
       () => new BmpDecoder(),
+      () => new FarbfeldDecoder(),
       () => new PnmDecoder(),
       () => new TgaDecoder(),
       () => new IcoDecoder(),
@@ -174,6 +178,7 @@ describe('Format: malformed input', () => {
       tga: encodeTga({ image: small }),
       ico: encodeIco({ image: anim }),
       pvr: encodePvr({ image: small }),
+      farbfeld: encodeFarbfeld({ image: small }),
     };
     for (const [key, file] of Object.entries(files)) {
       for (let n = 0; n < file.length; n += 1 + Math.trunc(n / 16)) {
@@ -322,6 +327,11 @@ describe('Format: malformed input', () => {
         ['ico', encodeIco({ image: small }), new IcoDecoder(1000)],
         ['pvr', encodePvr({ image: small }), new PvrDecoder(1000)],
         ['jpg', encodeJpg({ image: small }), new JpegDecoder(1000)],
+        [
+          'farbfeld',
+          encodeFarbfeld({ image: small }),
+          new FarbfeldDecoder(1000),
+        ],
       ];
       for (const [key, bytes, decoder] of files) {
         expect(() => decoder.decode({ bytes }), key).toThrow(LibError);

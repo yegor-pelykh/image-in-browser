@@ -5,6 +5,8 @@ import { BmpDecoder } from './formats/bmp-decoder.js';
 import { BmpEncoder } from './formats/bmp-encoder.js';
 import { Encoder } from './formats/encoder.js';
 import { Decoder } from './formats/decoder.js';
+import { FarbfeldDecoder } from './formats/farbfeld-decoder.js';
+import { FarbfeldEncoder } from './formats/farbfeld-encoder.js';
 import { GifDecoder } from './formats/gif-decoder.js';
 import { GifEncoder } from './formats/gif-encoder.js';
 import { IcoDecoder } from './formats/ico-decoder.js';
@@ -104,8 +106,10 @@ export {
   DrawRectOptions,
   FillCircleOptions,
   FillFloodOptions,
+  FillLinearGradientOptions,
   FillOptions,
   FillPolygonOptions,
+  FillRadialGradientOptions,
   FillRectOptions,
   MaskFloodOptions,
 } from './draw/draw.js';
@@ -158,6 +162,7 @@ export { DitherScanOrder } from './filter/dither-scan-order.js';
 export {
   Filter,
   AdjustColorOptions,
+  BarrelDistortionOptions,
   BillboardOptions,
   BleachBypassOptions,
   BulgeDistortionOptions,
@@ -333,7 +338,6 @@ export {
 } from './formats/tga/tga-image-type.js';
 export { TgaInfo, TgaInfoInitOptions } from './formats/tga/tga-info.js';
 
-export { TiffBitReader } from './formats/tiff/tiff-bit-reader.js';
 export { TiffCompression } from './formats/tiff/tiff-compression.js';
 export { TiffEntry, TiffEntryInitOptions } from './formats/tiff/tiff-entry.js';
 export {
@@ -450,6 +454,9 @@ export {
 export { BmpDecoder } from './formats/bmp-decoder.js';
 export { BmpEncoder } from './formats/bmp-encoder.js';
 export { DecodeInfo } from './formats/decode-info.js';
+export { FarbfeldDecoder } from './formats/farbfeld-decoder.js';
+export { FarbfeldEncoder } from './formats/farbfeld-encoder.js';
+export { FarbfeldInfo } from './formats/farbfeld-info.js';
 export {
   Decoder,
   DecoderDecodeOptions,
@@ -558,6 +565,7 @@ export { OrientedSource } from './transform/resize-bytes.js';
 export {
   Transform,
   CopyCropCircleOptions,
+  CopyCropSquircleOptions,
   CopyCropOptions,
   CopyExpandCanvasOptions,
   CopyRectifyOptions,
@@ -860,6 +868,9 @@ export function findDecoderForNamedImage(name: string): Decoder | undefined {
   if (n.endsWith('.pvr')) {
     return new PvrDecoder();
   }
+  if (n.endsWith('.ff')) {
+    return new FarbfeldDecoder();
+  }
   return undefined;
 }
 
@@ -936,6 +947,9 @@ export function findEncoderForNamedImage(name: string): Encoder | undefined {
   if (n.endsWith('.webp')) {
     return new WebPEncoder();
   }
+  if (n.endsWith('.ff')) {
+    return new FarbfeldEncoder();
+  }
   return undefined;
 }
 
@@ -961,6 +975,8 @@ export function findDecoderForFormat(format: ImageFormat): Decoder | undefined {
   switch (format) {
     case ImageFormat.bmp:
       return new BmpDecoder();
+    case ImageFormat.farbfeld:
+      return new FarbfeldDecoder();
     case ImageFormat.gif:
       return new GifDecoder();
     case ImageFormat.ico:
@@ -1037,6 +1053,11 @@ export function findDecoderForData(data: TypedArray): Decoder | undefined {
     return bmp;
   }
 
+  const farbfeld = new FarbfeldDecoder();
+  if (farbfeld.isValidFile(bytes)) {
+    return farbfeld;
+  }
+
   const pnm = new PnmDecoder();
   if (pnm.isValidFile(bytes)) {
     return pnm;
@@ -1069,6 +1090,8 @@ export function findEncoderForData(data: TypedArray): Encoder | undefined {
   switch (findFormatForData(data)) {
     case ImageFormat.bmp:
       return new BmpEncoder();
+    case ImageFormat.farbfeld:
+      return new FarbfeldEncoder();
     case ImageFormat.gif:
       return new GifEncoder();
     case ImageFormat.ico:
@@ -1726,6 +1749,33 @@ export function decodePvr(opt: DecodeOptions): MemoryImage | undefined {
  */
 export function encodePvr(opt: EncodeOptions): Uint8Array {
   return new PvrEncoder().encode({
+    image: opt.image,
+  });
+}
+
+/**
+ * Decode a farbfeld formatted image.
+ *
+ * @param {DecodeOptions} opt - Options for decoding the image.
+ * @param {Uint8Array} opt.data - The image file bytes.
+ * @returns {MemoryImage | undefined} The decoded MemoryImage or undefined if decoding fails.
+ */
+export function decodeFarbfeld(opt: DecodeOptions): MemoryImage | undefined {
+  const dataUint8 = new Uint8Array(opt.data);
+  return new FarbfeldDecoder().decode({
+    bytes: dataUint8,
+  });
+}
+
+/**
+ * Encode an image to the farbfeld format, storing 16 bits per RGBA channel.
+ *
+ * @param {EncodeOptions} opt - Options for encoding the image.
+ * @param {MemoryImage} opt.image - The MemoryImage to encode.
+ * @returns {Uint8Array} The encoded image bytes.
+ */
+export function encodeFarbfeld(opt: EncodeOptions): Uint8Array {
+  return new FarbfeldEncoder().encode({
     image: opt.image,
   });
 }
