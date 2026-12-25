@@ -367,16 +367,7 @@ export class NeuralQuantizer implements Quantizer {
     let biasRadius = this._initBiasRadius;
     const alphaDec = 30 + Math.floor((this._samplingFactor - 1) / 3);
     const lengthCount = image.width * image.height;
-    const samplePixels = Math.floor(lengthCount / this._samplingFactor);
-    let delta = Math.max(
-      Math.floor(samplePixels / NeuralQuantizer._numCycles),
-      1
-    );
     let alpha = NeuralQuantizer._initAlpha;
-
-    if (delta === 0) {
-      delta = 1;
-    }
 
     let rad = biasRadius >>> NeuralQuantizer._radiusBiasShift;
     if (rad <= 1) {
@@ -403,6 +394,12 @@ export class NeuralQuantizer implements Quantizer {
         }
       }
     }
+
+    const samplePixels = Math.floor(lengthCount / this._samplingFactor);
+    const delta = Math.max(
+      Math.floor(samplePixels / NeuralQuantizer._numCycles),
+      1
+    );
 
     const w = image.width;
     const h = image.height;
@@ -437,7 +434,7 @@ export class NeuralQuantizer implements Quantizer {
 
       pos += step;
       x += step;
-      while (x > w) {
+      while (x >= w) {
         x -= w;
         y++;
       }
