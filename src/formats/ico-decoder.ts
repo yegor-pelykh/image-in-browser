@@ -225,8 +225,7 @@ export class IcoDecoder implements Decoder {
       (padding === 32 ? bmpInfo.width : bmpInfo.width + padding) / 8
     );
 
-    // AND bitmask
-    for (let y = 0; y < bmpInfo.height; y++) {
+    for (let y = image.height - 1; y >= 0; --y) {
       const line = bmpInfo.readBottomUp ? y : image.height - 1 - y;
       const row = inp.readRange(rowLength);
       const p = image.getPixel(0, line);

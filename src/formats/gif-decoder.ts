@@ -691,9 +691,9 @@ export class GifDecoder implements Decoder {
     }
 
     const colorMap =
-      gifImage.colorMap !== undefined
-        ? gifImage.colorMap
-        : this._info.globalColorMap!;
+      gifImage.colorMap ??
+      this._info.globalColorMap ??
+      this.defaultColorMap(gifImage.transparent);
 
     this._pixelCount = width * height;
 
@@ -730,6 +730,32 @@ export class GifDecoder implements Decoder {
     }
 
     return image;
+  }
+
+  /**
+   * A grayscale palette, with the color at index **transparent** transparent
+   * if it's not negative.
+   * @param {number} transparent - The transparent color index.
+   * @returns {GifColorMap} The grayscale color map.
+   */
+  private defaultColorMap(transparent: number): GifColorMap {
+    const bits =
+      this._bitsPerPixel < 1
+        ? 1
+        : this._bitsPerPixel > 8
+          ? 8
+          : this._bitsPerPixel;
+    const numColors = 1 << bits;
+    const colorMap = new GifColorMap(numColors);
+    for (let i = 0; i < numColors; ++i) {
+      const value =
+        numColors === 1 ? 0 : Math.round((i * 255) / (numColors - 1));
+      colorMap.setColor(i, value, value, value);
+    }
+    if (transparent >= 0) {
+      colorMap.transparent = transparent;
+    }
+    return colorMap;
   }
 
   /**
@@ -781,6 +807,8 @@ export class GifDecoder implements Decoder {
             }
             gifImage.duration = this._duration;
             gifImage.disposal = this._disposalMethod;
+            gifImage.transparent =
+              this._transparentFlag !== 0 ? this._transparent : -1;
             if (this._transparentFlag !== 0) {
               if (
                 gifImage.colorMap === undefined &&

@@ -1,5 +1,6 @@
 /** @format */
 
+import { Transform } from '../transform/transform.js';
 import { InputBuffer } from '../common/input-buffer.js';
 import { MemoryImage } from '../image/image.js';
 import { Palette } from '../image/palette.js';
@@ -398,24 +399,38 @@ export class TgaDecoder implements Decoder {
     }
 
     checkPixels(this._info.width, this._info.height, this._maxPixels);
+    let image: MemoryImage | undefined = undefined;
     if (this._info.imageType === TgaImageType.rgb) {
-      return this.decodeRgb();
+      image = this.decodeRgb();
     } else if (
       this._info.imageType === TgaImageType.rgbRle ||
       this._info.imageType === TgaImageType.paletteRle
     ) {
-      return this.decodeRle();
+      image = this.decodeRle();
     } else if (this._info.imageType === TgaImageType.palette) {
-      return this.decodeRgb();
+      image = this.decodeRgb();
     } else if (this._info.pixelDepth === 8) {
       // 8-bit grayscale is read like the 8-bit palette indices.
       if (this._info.imageType === TgaImageType.gray) {
-        return this.decodeRgb();
+        image = this.decodeRgb();
       } else if (this._info.imageType === TgaImageType.grayRle) {
-        return this.decodeRle();
+        image = this.decodeRle();
       }
     }
 
-    return undefined;
+    if (image === undefined) {
+      return undefined;
+    }
+
+    switch (this._info.screenOrigin) {
+      case 1:
+        return Transform.flipHorizontal({ image });
+      case 2:
+        return Transform.flipVertical({ image });
+      case 3:
+        return Transform.flipHorizontalVertical({ image });
+    }
+
+    return image;
   }
 }

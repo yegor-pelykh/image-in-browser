@@ -27,6 +27,8 @@ export interface GifEncoderInitOptions {
   repeat?: number;
   /** The number of colors in the generated palette. */
   numColors?: number;
+  /** The quantizer to use for reducing the palette. */
+  quantizerType?: QuantizerType;
   /**  The sampling factor for color quantization. */
   samplingFactor?: number;
   /** The dithering kernel to use. */
@@ -272,6 +274,7 @@ export class GifEncoder implements Encoder {
    * @param {number} [opt.delay] - The delay between frames in milliseconds. Default is 80.
    * @param {number} [opt.repeat] - The number of times the animation should repeat. Default is 0 (infinite).
    * @param {number} [opt.numColors] - The number of colors in the generated palette. Default is 256.
+   * @param {QuantizerType} [opt.quantizerType] - The quantizer to use for reducing the palette. Default is neural.
    * @param {number} [opt.samplingFactor] - The factor by which to downsample the image. Default is 10.
    * @param {string} [opt.dither] - The dithering algorithm to use. Default is Floyd-Steinberg.
    * @param {boolean} [opt.ditherSerpentine] - Whether to use serpentine dithering. Default is false.
@@ -282,7 +285,7 @@ export class GifEncoder implements Encoder {
     this._repeat = opt?.repeat ?? 0;
     this._dispose = opt?.dispose ?? 2;
     this._numColors = opt?.numColors ?? 256;
-    this._quantizerType = QuantizerType.neural;
+    this._quantizerType = opt?.quantizerType ?? QuantizerType.neural;
     this._samplingFactor = opt?.samplingFactor ?? 10;
     this._dither = opt?.dither ?? DitherKernel.floydSteinberg;
     this._ditherSerpentine = opt?.ditherSerpentine ?? false;
@@ -667,8 +670,15 @@ export class GifEncoder implements Encoder {
    */
   public addFrame(image: MemoryImage, duration?: number): void {
     let frame = image;
-    if (!frame.hasPalette && frame.format !== Format.uint8) {
-      frame = frame.convert({ format: Format.uint8, skipAnimation: true });
+    if (
+      !frame.hasPalette &&
+      (frame.format !== Format.uint8 || frame.numChannels < 3)
+    ) {
+      frame = frame.convert({
+        format: Format.uint8,
+        numChannels: Math.max(frame.numChannels, 3),
+        skipAnimation: true,
+      });
     }
 
     if (this._outputBuffer === undefined) {

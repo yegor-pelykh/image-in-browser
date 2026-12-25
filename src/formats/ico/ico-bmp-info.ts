@@ -12,7 +12,7 @@ export class IcoBmpInfo extends BmpInfo {
    * @returns {number} The height divided by 2.
    */
   public get height(): number {
-    return Math.floor(this._height / 2);
+    return Math.floor(super.height / 2);
   }
 
   /**
