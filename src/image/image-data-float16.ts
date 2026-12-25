@@ -6,6 +6,7 @@ import {
   MemoryImageData,
   MemoryImageDataGetBytesOptions,
   getImageDataBytes,
+  clearImageData,
 } from './image-data.js';
 import { Palette } from './palette.js';
 import { Pixel } from './pixel.js';
@@ -343,7 +344,9 @@ export class MemoryImageDataFloat16
    * Clears the image data.
    * @param {Color} [_c] - Optional color to clear with.
    */
-  public clear(_c?: Color): void {}
+  public clear(c?: Color): void {
+    clearImageData(this, c);
+  }
 
   /**
    * Clones the current image data.

@@ -6,6 +6,7 @@ import {
   MemoryImageData,
   MemoryImageDataGetBytesOptions,
   getImageDataBytes,
+  clearImageData,
 } from './image-data.js';
 import { Palette } from './palette.js';
 import { Pixel } from './pixel.js';
@@ -406,7 +407,9 @@ export class MemoryImageDataUint4 implements MemoryImageData, Iterable<Pixel> {
    * Clears the image.
    * @param {Color} [_c] - The color to clear with.
    */
-  public clear(_c?: Color): void {}
+  public clear(c?: Color): void {
+    clearImageData(this, c);
+  }
 
   /**
    * Clones the image data.

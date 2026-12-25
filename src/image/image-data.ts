@@ -204,6 +204,34 @@ export interface MemoryImageData extends Iterable<Pixel, Pixel> {
 }
 
 /**
+ * Sets all pixels of **data** to **c**, or to zero when **c** is omitted.
+ * Without a palette, **c** is converted to the layout of the data and gets
+ * full alpha when it has three channels.
+ * @param {MemoryImageData} data - The image data to clear.
+ * @param {Color} [c] - The color to fill with.
+ */
+export function clearImageData(data: MemoryImageData, c?: Color): void {
+  const color =
+    data.palette === undefined && c !== undefined
+      ? c.convert({
+          format: data.format,
+          numChannels: c.length === 3 ? 4 : undefined,
+          alpha: data.maxChannelValue,
+        })
+      : c;
+  for (const p of data) {
+    if (color === undefined) {
+      p.r = 0;
+      p.g = 0;
+      p.b = 0;
+      p.a = 0;
+    } else {
+      p.set(color);
+    }
+  }
+}
+
+/**
  * Get the bytes of the image data.
  *
  * @param {MemoryImageData} data - The MemoryImageData object.

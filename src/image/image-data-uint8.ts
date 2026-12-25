@@ -403,7 +403,6 @@ export class MemoryImageDataUint8 implements MemoryImageData, Iterable<Pixel> {
       const ri = c8 === undefined ? 0 : MathUtils.clampInt255(c8.r);
       const gi = c8 === undefined ? 0 : MathUtils.clampInt255(c8.g);
       const bi = c8 === undefined ? 0 : MathUtils.clampInt255(c8.b);
-      // rgb is the slow case since we can't pack the channels
       for (const p of this) {
         p.r = ri;
         p.g = gi;
