@@ -8,11 +8,13 @@ import {
   encodePng,
   MemoryImage,
   Rectangle,
+  Transform,
 } from '../../src';
 import { TestFolder } from '../_utils/test-folder';
 import { TestSection } from '../_utils/test-section';
 import { TestUtils } from '../_utils/test-utils';
 import { expectSolidColor, solidImage } from '../_utils/test-helpers.js';
+import { ImageTestUtils } from '../_utils/image-test-utils';
 
 /**
  * Draw fillRect operations.
@@ -114,5 +116,55 @@ describe('Draw', () => {
     });
 
     expectSolidColor(src, new ColorRgb8(100, 100, 100));
+  });
+
+  test('fillRect outside of the image draws nothing', () => {
+    for (const radius of [0, 3]) {
+      const image = new MemoryImage({ width: 10, height: 10 });
+      const color = new ColorRgb8(255, 0, 0);
+      Draw.fillRect({
+        image,
+        rect: new Rectangle(20, 2, 30, 8),
+        color,
+        radius,
+      });
+      Draw.fillRect({
+        image,
+        rect: new Rectangle(2, -30, 8, -20),
+        color,
+        radius,
+      });
+      for (const p of image) {
+        expect(p.r, `radius ${radius}`).toBe(0);
+      }
+    }
+  });
+
+  test('fillRect keeps the corners of a partly visible rounded rect', () => {
+    const color = new ColorRgb8(255, 0, 0);
+    const whole = new MemoryImage({ width: 30, height: 30 });
+    Draw.fillRect({
+      image: whole,
+      rect: new Rectangle(0, 0, 19, 19),
+      color,
+      radius: 6,
+    });
+    const part = new MemoryImage({ width: 20, height: 20 });
+    Draw.fillRect({
+      image: part,
+      rect: new Rectangle(-10, -10, 9, 9),
+      color,
+      radius: 6,
+    });
+    ImageTestUtils.testImageEquals(
+      Transform.copyCrop({
+        image: part,
+        rect: Rectangle.fromXYWH(0, 0, 10, 10),
+      }),
+      Transform.copyCrop({
+        image: whole,
+        rect: Rectangle.fromXYWH(10, 10, 10, 10),
+      })
+    );
   });
 });

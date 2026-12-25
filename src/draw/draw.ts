@@ -1,6 +1,7 @@
 /** @format */
 
 import { Channel } from '../color/channel.js';
+import { FormatType } from '../color/format.js';
 import { Color } from '../color/color.js';
 import { ColorUtils } from '../color/color-utils.js';
 import { ArrayUtils } from '../common/array-utils.js';
@@ -9,6 +10,7 @@ import { MathUtils } from '../common/math-utils.js';
 import { Point } from '../common/point.js';
 import { Rectangle } from '../common/rectangle.js';
 import { withoutPalette } from '../common/without-palette.js';
+import { LibError } from '../error/lib-error.js';
 import { MemoryImage } from '../image/image.js';
 import { ImageUtils } from '../image/image-utils.js';
 import { Pixel } from '../image/pixel.js';
@@ -262,6 +264,52 @@ export interface FillRectOptions {
   radius?: number;
   /** Whether to use alpha blending. */
   alphaBlend?: boolean;
+  /** The mask image. */
+  mask?: MemoryImage;
+  /** The channel to use for masking. */
+  maskChannel?: Channel;
+}
+
+/**
+ * Options for filling an image with a linear gradient.
+ */
+export interface FillLinearGradientOptions {
+  /** The image to fill. */
+  image: MemoryImage;
+  /** The x-coordinate where the gradient starts. */
+  x1: number;
+  /** The y-coordinate where the gradient starts. */
+  y1: number;
+  /** The x-coordinate where the gradient ends. */
+  x2: number;
+  /** The y-coordinate where the gradient ends. */
+  y2: number;
+  /** The gradient colors in order. */
+  colors: Color[];
+  /** The position of each color from 0 to 1, in ascending order. */
+  stops?: number[];
+  /** The mask image. */
+  mask?: MemoryImage;
+  /** The channel to use for masking. */
+  maskChannel?: Channel;
+}
+
+/**
+ * Options for filling an image with a radial gradient.
+ */
+export interface FillRadialGradientOptions {
+  /** The image to fill. */
+  image: MemoryImage;
+  /** The x-coordinate of the gradient center. */
+  x: number;
+  /** The y-coordinate of the gradient center. */
+  y: number;
+  /** The distance from the center to the last color. */
+  radius: number;
+  /** The gradient colors in order. */
+  colors: Color[];
+  /** The position of each color from 0 to 1, in ascending order. */
+  stops?: number[];
   /** The mask image. */
   mask?: MemoryImage;
   /** The channel to use for masking. */
@@ -1153,10 +1201,15 @@ export abstract class Draw {
     const thickness = opt.thickness ?? 1;
     const maskChannel = opt.maskChannel ?? Channel.luminance;
 
-    // Clip the line to the image boundaries.
+    const margin = thickness > 1 ? Math.ceil(thickness) : 0;
     if (
       !ImageUtils.clipLine(
-        new Rectangle(0, 0, opt.image.width - 1, opt.image.height - 1),
+        new Rectangle(
+          -margin,
+          -margin,
+          opt.image.width - 1 + margin,
+          opt.image.height - 1 + margin
+        ),
         line
       )
     ) {
@@ -1510,6 +1563,8 @@ export abstract class Draw {
         color: opt.color,
         blend: blend,
         linearBlend: opt.linearBlend,
+        mask: opt.mask,
+        maskChannel: maskChannel,
       });
     }
 
@@ -1591,6 +1646,7 @@ export abstract class Draw {
             pos: new Point(w, y),
             color: opt.color,
             alpha: ((frac >>> 8) & 0xff) / 255,
+            blend: blend,
             linearBlend: opt.linearBlend,
             maskChannel: maskChannel,
             mask: opt.mask,
@@ -1601,6 +1657,7 @@ export abstract class Draw {
             pos: new Point(w + 1, y),
             color: opt.color,
             alpha: ((xor(frac) >>> 8) & 0xff) / 255,
+            blend: blend,
             linearBlend: opt.linearBlend,
             maskChannel: maskChannel,
             mask: opt.mask,
@@ -2457,25 +2514,37 @@ export abstract class Draw {
       return opt.image;
     }
 
-    const xx0 = MathUtils.clamp(opt.rect.left, 0, opt.image.width - 1);
-    const yy0 = MathUtils.clamp(opt.rect.top, 0, opt.image.height - 1);
-    const xx1 = MathUtils.clamp(opt.rect.right, 0, opt.image.width - 1);
-    const yy1 = MathUtils.clamp(opt.rect.bottom, 0, opt.image.height - 1);
+    const left = opt.rect.left;
+    const top = opt.rect.top;
+    const right = opt.rect.right;
+    const bottom = opt.rect.bottom;
+    if (
+      right < 0 ||
+      bottom < 0 ||
+      left >= opt.image.width ||
+      top >= opt.image.height
+    ) {
+      return opt.image;
+    }
+
+    const xx0 = Math.max(left, 0);
+    const yy0 = Math.max(top, 0);
+    const xx1 = Math.min(right, opt.image.width - 1);
+    const yy1 = Math.min(bottom, opt.image.height - 1);
     const ww = xx1 - xx0 + 1;
     const hh = yy1 - yy0 + 1;
 
-    // Fill a rounded rect
     if (radius > 0) {
       const rad = Math.round(radius);
       const rad2 = rad * rad;
-      const c1x = xx0 + rad;
-      const c1y = yy0 + rad;
-      const c2x = xx1 - rad + 1;
-      const c2y = yy0 + rad;
-      const c3x = xx1 - rad + 1;
-      const c3y = yy1 - rad + 1;
-      const c4x = xx0 + rad;
-      const c4y = yy1 - rad + 1;
+      const c1x = left + rad;
+      const c1y = top + rad;
+      const c2x = right - rad + 1;
+      const c2y = top + rad;
+      const c3x = right - rad + 1;
+      const c3y = bottom - rad + 1;
+      const c4x = left + rad;
+      const c4y = bottom - rad + 1;
 
       const range = opt.image.getRange(xx0, yy0, ww, hh);
       let it: IteratorResult<Pixel> | undefined = undefined;
@@ -2554,6 +2623,152 @@ export abstract class Draw {
     }
 
     return opt.image;
+  }
+
+  /**
+   * Fills the image with a linear gradient from the first color at
+   * (**x1**, **y1**) to the last at (**x2**, **y2**).
+   *
+   * Colors are evenly spaced unless **stops** gives each position from 0 to 1.
+   * Pixels before the start or past the end get the first or last color.
+   * Palette images throw a {@link LibError}.
+   *
+   * @param {FillLinearGradientOptions} opt - The linear gradient options.
+   * @returns {MemoryImage} The modified image.
+   */
+  public static fillLinearGradient(
+    opt: FillLinearGradientOptions
+  ): MemoryImage {
+    const dx = opt.x2 - opt.x1;
+    const dy = opt.y2 - opt.y1;
+    const length2 = dx * dx + dy * dy;
+    return Draw.fillGradient(
+      opt.image,
+      opt.colors,
+      opt.stops,
+      opt.mask,
+      opt.maskChannel ?? Channel.luminance,
+      (x, y) =>
+        length2 === 0 ? 1 : ((x - opt.x1) * dx + (y - opt.y1) * dy) / length2
+    );
+  }
+
+  /**
+   * Fills the image with a radial gradient from the first color at
+   * (**x**, **y**) to the last at **radius**.
+   *
+   * Palette images throw a {@link LibError}.
+   *
+   * @param {FillRadialGradientOptions} opt - The radial gradient options.
+   * @returns {MemoryImage} The modified image.
+   */
+  public static fillRadialGradient(
+    opt: FillRadialGradientOptions
+  ): MemoryImage {
+    return Draw.fillGradient(
+      opt.image,
+      opt.colors,
+      opt.stops,
+      opt.mask,
+      opt.maskChannel ?? Channel.luminance,
+      (px, py) => {
+        const dx = px - opt.x;
+        const dy = py - opt.y;
+        return opt.radius <= 0 ? 1 : Math.sqrt(dx * dx + dy * dy) / opt.radius;
+      }
+    );
+  }
+
+  /**
+   * Fills the image with the gradient color at each pixel position.
+   * @param {MemoryImage} image - The image to fill.
+   * @param {Color[]} colors - The gradient colors in order.
+   * @param {number[]} [stops] - The position of each color from 0 to 1.
+   * @param {MemoryImage} [mask] - The mask image.
+   * @param {Channel} maskChannel - The channel to use for masking.
+   * @param {(x: number, y: number) => number} position - The gradient position of a pixel.
+   * @returns {MemoryImage} The modified image.
+   */
+  private static fillGradient(
+    image: MemoryImage,
+    colors: Color[],
+    stops: number[] | undefined,
+    mask: MemoryImage | undefined,
+    maskChannel: Channel,
+    position: (x: number, y: number) => number
+  ): MemoryImage {
+    if (colors.length === 0) {
+      throw new LibError('Must not be empty');
+    }
+    if (stops !== undefined) {
+      if (stops.length !== colors.length) {
+        throw new LibError('Must have the same length as colors');
+      }
+      for (let i = 1; i < stops.length; ++i) {
+        if (stops[i] < stops[i - 1]) {
+          throw new LibError('Must be in ascending order');
+        }
+      }
+    }
+    if (image.hasPalette) {
+      throw new LibError('Cannot fill a palette image with a gradient');
+    }
+
+    const last = colors.length - 1;
+    const offsets =
+      stops ??
+      Array.from({ length: last + 1 }, (_, i) => (last === 0 ? 0 : i / last));
+
+    const scale = image.maxChannelValue;
+    const values = colors.map((c) => [
+      c.rNormalized * scale,
+      c.gNormalized * scale,
+      c.bNormalized * scale,
+      c.aNormalized * scale,
+    ]);
+    const round = image.formatType !== FormatType.float;
+
+    const color = [0, 0, 0, 0];
+    for (const p of image) {
+      const t = position(p.x, p.y);
+      let i = last;
+      while (i >= 0 && offsets[i] > t) {
+        --i;
+      }
+      if (i < 0 || i === last) {
+        const v = values[Math.max(i, 0)];
+        color[0] = v[0];
+        color[1] = v[1];
+        color[2] = v[2];
+        color[3] = v[3];
+      } else {
+        const a = (t - offsets[i]) / (offsets[i + 1] - offsets[i]);
+        for (let c = 0; c < 4; ++c) {
+          color[c] = MathUtils.mix(values[i][c], values[i + 1][c], a);
+        }
+      }
+
+      if (mask !== undefined) {
+        const m = mask.getPixel(p.x, p.y).getChannelNormalized(maskChannel);
+        color[0] = MathUtils.mix(p.r, color[0], m);
+        color[1] = MathUtils.mix(p.g, color[1], m);
+        color[2] = MathUtils.mix(p.b, color[2], m);
+        color[3] = MathUtils.mix(p.a, color[3], m);
+      }
+
+      if (round) {
+        for (let c = 0; c < 4; ++c) {
+          color[c] = Math.round(color[c]);
+        }
+      }
+
+      p.r = color[0];
+      p.g = color[1];
+      p.b = color[2];
+      p.a = color[3];
+    }
+
+    return image;
   }
 
   /**
