@@ -125,7 +125,9 @@ export class ColorFloat32 implements Color {
    * @param {number} g - The green channel value to set.
    */
   public set g(g: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 1, g);
+    if (this.data.length > 2) {
+      this.setChannel(1, g);
+    }
   }
 
   /**
@@ -141,7 +143,9 @@ export class ColorFloat32 implements Color {
    * @param {number} b - The blue channel value to set.
    */
   public set b(b: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 2, b);
+    if (this.data.length > 2) {
+      this.setChannel(2, b);
+    }
   }
 
   /**
@@ -149,7 +153,10 @@ export class ColorFloat32 implements Color {
    * @returns {number} The alpha channel value.
    */
   public get a(): number {
-    return this.getChannel(3);
+    if (this.data.length === 2) {
+      return this.data[1];
+    }
+    return this.data.length > 3 ? this.data[3] : 1;
   }
 
   /**

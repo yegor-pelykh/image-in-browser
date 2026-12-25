@@ -206,9 +206,7 @@ export class PixelUint8 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
       : this.palette.getGreen(this.data[this._index]);
   }
   public set g(g: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = MathUtils.clampInt255(g);
-    } else if (this.image.numChannels > 1) {
+    if (this.numChannels > 2) {
       this.data[this._index + 1] = MathUtils.clampInt255(g);
     }
   }
@@ -226,9 +224,7 @@ export class PixelUint8 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
       : this.palette.getBlue(this.data[this._index]);
   }
   public set b(b: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = MathUtils.clampInt255(b);
-    } else if (this.image.numChannels > 2) {
+    if (this.numChannels > 2) {
       this.data[this._index + 2] = MathUtils.clampInt255(b);
     }
   }
@@ -418,10 +414,8 @@ export class PixelUint8 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
   public getChannel(channel: number): number {
     if (channel === channelLuminance) {
       return this.luminance;
-    } else if (this.numChannels === 2) {
-      return channel === channelAlpha
-        ? this.data[this._index + 1]
-        : this.data[this._index];
+    } else if (this.length === 2) {
+      return channel === channelAlpha ? this.a : this.r;
     } else {
       if (this.palette !== undefined) {
         return this.palette.get(this.data[this._index], channel);

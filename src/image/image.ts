@@ -1978,6 +1978,7 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
       const pal = newImage.palette;
       const f = newImage.palette?.format ?? format;
       if (pal !== undefined) {
+        const palHasAlpha = pal.numChannels === 2 || pal.numChannels > 3;
         const usedColors = new Map<number, number>();
         let numColors = 0;
         const op = frame.getPixel(0, 0);
@@ -1985,7 +1986,7 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
           const nr = Math.floor(op.rNormalized * 255);
           const ng = Math.floor(op.gNormalized * 255);
           const nb = Math.floor(op.bNormalized * 255);
-          const na = pal.numChannels > 3 ? Math.floor(op.aNormalized * 255) : 0;
+          const na = palHasAlpha ? Math.floor(op.aNormalized * 255) : 0;
           const h = ColorUtils.rgbaToUint32(nr, ng, nb, na);
           if (usedColors.has(h)) {
             np.index = usedColors.get(h)!;
@@ -2000,7 +2001,7 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
               numChannels: numChannels,
               alpha: alpha,
             });
-            if (pal.numChannels > 3) {
+            if (palHasAlpha) {
               pal.setRgba(numColors, c.r, c.g, c.b, c.a);
             } else {
               pal.setRgb(numColors, c.r, c.g, c.b);
@@ -2151,8 +2152,9 @@ export class MemoryImage implements Iterable<Pixel, Pixel> {
     let min = 0;
     let max = 0;
     for (const p of this) {
+      const values = p.toArray();
       for (let i = 0; i < p.length; i++) {
-        const c = p.getChannel(i);
+        const c = values[i];
         if (first || c < min) {
           min = c;
         }

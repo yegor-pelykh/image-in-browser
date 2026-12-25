@@ -79,7 +79,9 @@ export class ColorFloat16 implements Color {
   }
   /** Sets the green channel value */
   public set g(g: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 1, g);
+    if (this.data.length > 2) {
+      this.setChannel(1, g);
+    }
   }
 
   /** Gets the blue channel value */
@@ -88,7 +90,9 @@ export class ColorFloat16 implements Color {
   }
   /** Sets the blue channel value */
   public set b(b: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 2, b);
+    if (this.data.length > 2) {
+      this.setChannel(2, b);
+    }
   }
 
   /** Gets the alpha channel value */

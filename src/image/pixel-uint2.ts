@@ -171,7 +171,7 @@ export class PixelUint2 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Gets or sets the red channel value.
    */
   public get r(): number {
-    return this.getChannel(0);
+    return this.getChannelValue(0);
   }
   public set r(r: number) {
     this.setChannel(0, r);
@@ -181,20 +181,28 @@ export class PixelUint2 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Gets or sets the green channel value.
    */
   public get g(): number {
-    return this.getChannel(1);
+    return this.length === 2
+      ? this.getChannelValue(0)
+      : this.getChannelValue(1);
   }
   public set g(g: number) {
-    this.setChannel(this.numChannels === 2 ? 0 : 1, g);
+    if (this.numChannels !== 2) {
+      this.setChannel(1, g);
+    }
   }
 
   /**
    * Gets or sets the blue channel value.
    */
   public get b(): number {
-    return this.getChannel(2);
+    return this.length === 2
+      ? this.getChannelValue(0)
+      : this.getChannelValue(2);
   }
   public set b(b: number) {
-    this.setChannel(this.numChannels === 2 ? 0 : 2, b);
+    if (this.numChannels !== 2) {
+      this.setChannel(2, b);
+    }
   }
 
   /**
@@ -204,10 +212,10 @@ export class PixelUint2 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
     return this.palette !== undefined
       ? this.palette.getAlpha(this.getChannelInternal(0))
       : this.numChannels === 2
-        ? this.getChannelInternal(1)
+        ? this.getChannelValue(1)
         : this.numChannels < 4
           ? this.maxChannelValue
-          : this.getChannel(3);
+          : this.getChannelValue(3);
   }
   public set a(a: number) {
     this.setChannel(this.numChannels === 2 ? 1 : 3, a);
@@ -427,21 +435,20 @@ export class PixelUint2 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * @returns {number} The value of the specified channel.
    */
   public getChannel(channel: number): number {
+    if (channel === channelLuminance) {
+      return this.luminance;
+    }
+    if (this.length === 2) {
+      return channel === channelAlpha ? this.a : this.r;
+    }
+    return this.getChannelValue(channel);
+  }
+
+  private getChannelValue(channel: number): number {
     if (this.palette !== undefined) {
       return this.palette.get(this.getChannelInternal(0), channel);
-    } else {
-      if (channel === channelLuminance) {
-        return this.luminance;
-      } else if (this.numChannels === 2) {
-        return channel === channelAlpha
-          ? this.getChannelInternal(1)
-          : this.getChannelInternal(0);
-      } else {
-        return channel < this.numChannels
-          ? this.getChannelInternal(channel)
-          : 0;
-      }
     }
+    return channel < this.numChannels ? this.getChannelInternal(channel) : 0;
   }
 
   /**

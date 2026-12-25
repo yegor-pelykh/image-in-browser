@@ -99,7 +99,9 @@ export class ColorFloat64 implements Color {
     return this.getChannel(1);
   }
   public set g(g: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 1, g);
+    if (this.data.length > 2) {
+      this.setChannel(1, g);
+    }
   }
 
   /**
@@ -109,14 +111,19 @@ export class ColorFloat64 implements Color {
     return this.getChannel(2);
   }
   public set b(b: number) {
-    this.setChannel(this.data.length === 2 ? 0 : 2, b);
+    if (this.data.length > 2) {
+      this.setChannel(2, b);
+    }
   }
 
   /**
    * Gets or sets the alpha channel value.
    */
   public get a(): number {
-    return this.getChannel(3);
+    if (this.data.length === 2) {
+      return this.data[1];
+    }
+    return this.data.length > 3 ? this.data[3] : 1;
   }
   public set a(a: number) {
     this.setChannel(this.data.length === 2 ? 1 : 3, a);

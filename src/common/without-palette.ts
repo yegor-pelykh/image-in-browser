@@ -14,7 +14,11 @@ export function withoutPalette(src: MemoryImage): MemoryImage {
   let first: MemoryImage | undefined = undefined;
   for (const frame of src.frames) {
     const converted = frame.hasPalette
-      ? frame.convert({ numChannels: frame.numChannels, skipAnimation: true })
+      ? frame.convert({
+          format: frame.palette!.format,
+          numChannels: frame.numChannels,
+          skipAnimation: true,
+        })
       : MemoryImage.from(frame, true);
     first?.addFrame(converted);
     first ??= converted;

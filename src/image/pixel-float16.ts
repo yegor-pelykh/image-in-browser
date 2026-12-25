@@ -213,9 +213,7 @@ export class PixelFloat16 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Sets the green channel value.
    */
   public set g(g: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = Float16.doubleToFloat16(g);
-    } else if (this.numChannels > 1) {
+    if (this.numChannels > 2) {
       this.data[this._index + 1] = Float16.doubleToFloat16(g);
     }
   }
@@ -235,9 +233,7 @@ export class PixelFloat16 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Sets the blue channel value.
    */
   public set b(b: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = Float16.doubleToFloat16(b);
-    } else if (this.numChannels > 2) {
+    if (this.numChannels > 2) {
       this.data[this._index + 2] = Float16.doubleToFloat16(b);
     }
   }
@@ -445,10 +441,8 @@ export class PixelFloat16 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
   public getChannel(channel: number): number {
     if (channel === channelLuminance) {
       return this.luminance;
-    } else if (this.numChannels === 2) {
-      return channel === channelAlpha
-        ? Float16.float16ToDouble(this.data[this._index + 1])
-        : Float16.float16ToDouble(this.data[this._index]);
+    } else if (this.length === 2) {
+      return channel === channelAlpha ? this.a : this.r;
     } else {
       return channel < this.numChannels
         ? Float16.float16ToDouble(this.data[this._index + channel])

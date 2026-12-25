@@ -124,8 +124,8 @@ export interface Palette {
   setBlue(index: number, value: number): void;
 
   /**
-   * Gets the alpha channel of the palette entry at the specified index.
-   * If the palette has fewer colors or channels, 0 will be returned.
+   * Gets the alpha channel of the palette entry at the specified index. If the
+   * palette has no alpha channel, the maximum channel value is returned.
    * @param {number} index - The index of the palette entry.
    * @returns {number} The alpha channel value.
    */

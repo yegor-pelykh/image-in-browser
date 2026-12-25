@@ -210,9 +210,7 @@ export class PixelUint32 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Sets the green channel value of the pixel.
    */
   public set g(g: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = Math.trunc(g);
-    } else if (this.numChannels > 1) {
+    if (this.numChannels > 2) {
       this.data[this._index + 1] = Math.trunc(g);
     }
   }
@@ -232,9 +230,7 @@ export class PixelUint32 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
    * Sets the blue channel value of the pixel.
    */
   public set b(b: number) {
-    if (this.numChannels === 2) {
-      this.data[this._index] = Math.trunc(b);
-    } else if (this.numChannels > 2) {
+    if (this.numChannels > 2) {
       this.data[this._index + 2] = Math.trunc(b);
     }
   }
@@ -442,10 +438,8 @@ export class PixelUint32 implements Pixel, Iterable<Pixel>, Iterator<Pixel> {
   public getChannel(channel: number): number {
     if (channel === channelLuminance) {
       return this.luminance;
-    } else if (this.numChannels === 2) {
-      return channel === channelAlpha
-        ? this.data[this._index + 1]
-        : this.data[this._index];
+    } else if (this.length === 2) {
+      return channel === channelAlpha ? this.a : this.r;
     } else {
       return channel < this.numChannels ? this.data[this._index + channel] : 0;
     }

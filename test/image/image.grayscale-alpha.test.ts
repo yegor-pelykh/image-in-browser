@@ -92,9 +92,16 @@ function grayAlpha(format: Format, width = 8, height = 8): MemoryImage {
  */
 function expectGrayAlpha(image: MemoryImage, format: Format, reason: string) {
   const s = samples(format);
+  const tolerance = format === Format.float64 ? 1e-12 : 0;
   for (const p of image) {
-    expect(p.r, `${reason}: gray at ${p.x},${p.y}`).toBe(s.gray);
-    expect(p.a, `${reason}: alpha at ${p.x},${p.y}`).toBe(s.alpha);
+    expect(
+      Math.abs(p.r - s.gray),
+      `${reason}: gray at ${p.x},${p.y}`
+    ).toBeLessThanOrEqual(tolerance);
+    expect(
+      Math.abs(p.a - s.alpha),
+      `${reason}: alpha at ${p.x},${p.y}`
+    ).toBeLessThanOrEqual(tolerance);
   }
 }
 

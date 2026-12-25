@@ -113,11 +113,9 @@ export class PaletteFloat32 implements Palette {
     let _index = index;
     _index *= this._numChannels;
     this._data[_index] = r;
-    if (this._numChannels > 1) {
+    if (this._numChannels > 2) {
       this._data[_index + 1] = g;
-      if (this._numChannels > 2) {
-        this._data[_index + 2] = b;
-      }
+      this._data[_index + 2] = b;
     }
   }
 
@@ -139,13 +137,13 @@ export class PaletteFloat32 implements Palette {
     let _index = index;
     _index *= this._numChannels;
     this._data[_index] = r;
-    if (this._numChannels > 1) {
+    if (this._numChannels === 2) {
+      this._data[_index + 1] = a;
+    } else if (this._numChannels > 2) {
       this._data[_index + 1] = g;
-      if (this._numChannels > 2) {
-        this._data[_index + 2] = b;
-        if (this._numChannels > 3) {
-          this._data[_index + 3] = a;
-        }
+      this._data[_index + 2] = b;
+      if (this._numChannels > 3) {
+        this._data[_index + 3] = a;
       }
     }
   }
@@ -193,6 +191,9 @@ export class PaletteFloat32 implements Palette {
    * @returns {number} The green value.
    */
   public getGreen(index: number): number {
+    if (this._numChannels === 2) {
+      return this.getRed(index);
+    }
     let _index = index;
     if (this._numChannels < 2) {
       return 0;
@@ -207,6 +208,9 @@ export class PaletteFloat32 implements Palette {
    * @returns {number} The blue value.
    */
   public getBlue(index: number): number {
+    if (this._numChannels === 2) {
+      return this.getRed(index);
+    }
     let _index = index;
     if (this._numChannels < 3) {
       return 0;
@@ -222,11 +226,11 @@ export class PaletteFloat32 implements Palette {
    */
   public getAlpha(index: number): number {
     let _index = index;
-    if (this._numChannels < 4) {
+    if (this._numChannels < 4 && this._numChannels !== 2) {
       return this.maxChannelValue;
     }
     _index *= this._numChannels;
-    return this._data[_index + 3];
+    return this._data[_index + (this._numChannels === 2 ? 1 : 3)];
   }
 
   /**
@@ -244,7 +248,9 @@ export class PaletteFloat32 implements Palette {
    * @param {number} value - The green value.
    */
   public setGreen(index: number, value: number): void {
-    this.set(index, 1, value);
+    if (this._numChannels > 2) {
+      this.set(index, 1, value);
+    }
   }
 
   /**
@@ -253,7 +259,9 @@ export class PaletteFloat32 implements Palette {
    * @param {number} value - The blue value.
    */
   public setBlue(index: number, value: number): void {
-    this.set(index, 2, value);
+    if (this._numChannels > 2) {
+      this.set(index, 2, value);
+    }
   }
 
   /**
@@ -262,7 +270,7 @@ export class PaletteFloat32 implements Palette {
    * @param {number} value - The alpha value.
    */
   public setAlpha(index: number, value: number): void {
-    this.set(index, 3, value);
+    this.set(index, this._numChannels === 2 ? 1 : 3, value);
   }
 
   /**

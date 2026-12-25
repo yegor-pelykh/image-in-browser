@@ -78,7 +78,9 @@ export class ColorUint4 implements Color {
     return this.getChannel(1);
   }
   public set g(g: number) {
-    this.setChannel(this.length === 2 ? 0 : 1, g);
+    if (this.length !== 2) {
+      this.setChannel(1, g);
+    }
   }
 
   /** Blue channel value */
@@ -86,7 +88,9 @@ export class ColorUint4 implements Color {
     return this.getChannel(2);
   }
   public set b(b: number) {
-    this.setChannel(this.length === 2 ? 0 : 2, b);
+    if (this.length !== 2) {
+      this.setChannel(2, b);
+    }
   }
 
   /** Alpha channel value */

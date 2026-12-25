@@ -138,8 +138,9 @@ export function linearRgbCopy(
       let i = 0;
       for (const p of frame) {
         const max = p.maxChannelValue;
+        const values = p.toArray();
         for (let c = 0; c < nc; ++c, ++i) {
-          const v = p.getChannel(c) / max;
+          const v = values[c] / max;
           dst[i] = c === alpha ? v : ColorUtils.srgbToLinear(v);
         }
       }

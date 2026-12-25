@@ -28,7 +28,7 @@ export function paletteIndexFor(to: Palette, c: Color): number {
   const r = from.getRed(i) / fm;
   const g = from.numChannels >= 3 ? from.getGreen(i) / fm : r;
   const b = from.numChannels >= 3 ? from.getBlue(i) / fm : r;
-  const a = from.numChannels >= 4 ? from.getAlpha(i) / fm : 1.0;
+  const a = from.getAlpha(i) / fm;
 
   const tm = to.maxChannelValue;
   const tc = to.numChannels;
@@ -37,7 +37,7 @@ export function paletteIndexFor(to: Palette, c: Color): number {
     const dr = tr - r;
     const dg = (tc >= 3 ? to.getGreen(j) / tm : tr) - g;
     const db = (tc >= 3 ? to.getBlue(j) / tm : tr) - b;
-    const da = (tc >= 4 ? to.getAlpha(j) / tm : 1.0) - a;
+    const da = to.getAlpha(j) / tm - a;
     return dr * dr + dg * dg + db * db + da * da;
   };
 

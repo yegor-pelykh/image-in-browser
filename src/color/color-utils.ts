@@ -263,7 +263,7 @@ export abstract class ColorUtils {
    * @returns {number} The luminance value of the color.
    */
   public static getLuminance(c: Color): number {
-    return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    return c.length < 3 ? c.r : 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
   }
 
   /**
@@ -273,9 +273,9 @@ export abstract class ColorUtils {
    * @returns {number} The normalized luminance as a number.
    */
   public static getLuminanceNormalized(c: Color): number {
-    return (
-      0.299 * c.rNormalized + 0.587 * c.gNormalized + 0.114 * c.bNormalized
-    );
+    return c.length < 3
+      ? c.rNormalized
+      : 0.299 * c.rNormalized + 0.587 * c.gNormalized + 0.114 * c.bNormalized;
   }
 
   /**
@@ -330,10 +330,11 @@ export abstract class ColorUtils {
     hue: number,
     saturation: number,
     lightness: number,
-    rgb: number[]
+    rgb: number[],
+    maxValue = 255
   ): void {
     if (saturation === 0) {
-      const gray = Math.trunc(lightness * 255);
+      const gray = Math.trunc(lightness * maxValue);
       rgb[0] = gray;
       rgb[1] = gray;
       rgb[2] = gray;
@@ -370,9 +371,9 @@ export abstract class ColorUtils {
     const g = hue2rgb(p, q, hue);
     const b = hue2rgb(p, q, hue - 1 / 3);
 
-    rgb[0] = Math.round(r * 255);
-    rgb[1] = Math.round(g * 255);
-    rgb[2] = Math.round(b * 255);
+    rgb[0] = Math.round(r * maxValue);
+    rgb[1] = Math.round(g * maxValue);
+    rgb[2] = Math.round(b * maxValue);
   }
 
   /**

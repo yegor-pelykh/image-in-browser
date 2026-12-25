@@ -105,9 +105,7 @@ export class ColorInt32 implements Color {
         : 0;
   }
   public set g(g: number) {
-    if (this._data.length === 2) {
-      this._data[0] = Math.trunc(g);
-    } else if (this._data.length > 1) {
+    if (this._data.length > 2) {
       this._data[1] = Math.trunc(g);
     }
   }
@@ -123,9 +121,7 @@ export class ColorInt32 implements Color {
         : 0;
   }
   public set b(b: number) {
-    if (this._data.length === 2) {
-      this._data[0] = Math.trunc(b);
-    } else if (this._data.length > 2) {
+    if (this._data.length > 2) {
       this._data[2] = Math.trunc(b);
     }
   }
