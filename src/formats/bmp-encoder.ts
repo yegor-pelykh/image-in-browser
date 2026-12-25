@@ -42,98 +42,56 @@ export class BmpEncoder implements Encoder {
     let palette = image.palette;
     const format = image.format;
 
-    if (format === Format.uint1 && nc === 1 && palette === undefined) {
+    const pal = palette;
+    if (pal !== undefined && nc === 1) {
+      image = image.convert({ format: Format.uint8 });
+      palette = undefined;
+    } else if (format === Format.uint1 && nc === 1 && palette === undefined) {
       // add palette
       palette = new PaletteUint8(2, 3);
       palette.setRgb(0, 0, 0, 0);
       palette.setRgb(1, 255, 255, 255);
-    } else if (format === Format.uint1 && nc === 2) {
-      // => uint2 palette
+    } else if (image.bitsPerChannel < 8 && (nc === 2 || nc === 4)) {
       image = image.convert({
-        format: Format.uint2,
-        numChannels: 1,
-        withPalette: true,
+        format: Format.uint8,
+        numChannels: 4,
       });
-      palette = image.palette;
     } else if (format === Format.uint1 && nc === 3 && palette === undefined) {
-      // => uint4 palette
       image = image.convert({
         format: Format.uint4,
         withPalette: true,
       });
       palette = image.palette;
-    } else if (format === Format.uint1 && nc === 4) {
-      // => uint8,4 - only 32bpp supports alpha
-      image = image.convert({
-        format: Format.uint8,
-        numChannels: 4,
-      });
-    } else if (format === Format.uint2 && nc === 1 && palette === undefined) {
-      // => uint2 palette
-      image = image.convert({
-        format: Format.uint2,
-        withPalette: true,
-      });
-      palette = image.palette;
-    } else if (format === Format.uint2 && nc === 2) {
-      // => uint8 palette
-      image = image.convert({
-        format: Format.uint8,
-        withPalette: true,
-      });
-      palette = image.palette;
     } else if (format === Format.uint2 && nc === 3 && palette === undefined) {
-      // => uint8 palette
       image = image.convert({
         format: Format.uint8,
         withPalette: true,
       });
       palette = image.palette;
-    } else if (format === Format.uint2 && nc === 4) {
-      // => uint8 palette
+    } else if (format === Format.uint2) {
       image = image.convert({
-        format: Format.uint8,
-        withPalette: true,
+        format: Format.uint4,
+        withPalette: pal !== undefined,
       });
       palette = image.palette;
-    } else if (format === Format.uint4 && nc === 1 && palette === undefined) {
-      // => uint8 palette
-      image = image.convert({
-        format: Format.uint8,
-        withPalette: true,
-      });
-      palette = image.palette;
-    } else if (format === Format.uint4 && nc === 2) {
-      // => uint8,3
-      image = image.convert({
-        format: Format.uint8,
-        numChannels: 3,
-      });
     } else if (format === Format.uint4 && nc === 3 && palette === undefined) {
-      // => uint8,3
-      image = image.convert({
-        format: Format.uint8,
-        numChannels: 3,
-      });
-    } else if (format === Format.uint4 && nc === 4) {
-      // => uint8,4
-      image = image.convert({
-        format: Format.uint8,
-        numChannels: 4,
-      });
-    } else if (format === Format.uint8 && nc === 1 && palette === undefined) {
+      image = image.convert({ format: Format.uint8 });
+    } else if (
+      (format === Format.uint4 || format === Format.uint8) &&
+      nc === 1 &&
+      palette === undefined
+    ) {
       // Written as is: the grayscale values index the gray palette that's
       // written when there is no palette.
     } else if (format === Format.uint8 && nc === 2) {
-      // => uint8,4
       image = image.convert({
         format: Format.uint8,
         numChannels: 4,
       });
     } else if (image.isHdrFormat) {
-      // => uint8,[3,4]
       image = image.convert({
         format: Format.uint8,
+        numChannels: nc === 2 ? 4 : undefined,
       });
     } else if (image.hasPalette && image.numChannels === 4) {
       image = image.convert({
@@ -198,9 +156,9 @@ export class BmpEncoder implements Encoder {
     // vr
     out.writeUint32(11811);
     // totalColors
-    out.writeUint32(bpp === 8 ? 255 : 0);
+    out.writeUint32(bpp === 8 ? 256 : 0);
     // importantColors
-    out.writeUint32(bpp === 8 ? 255 : 0);
+    out.writeUint32(bpp === 8 ? 256 : 0);
 
     if (bpp > 8) {
       for (const mask of masks ?? [0, 0, 0, 0]) {
@@ -242,7 +200,7 @@ export class BmpEncoder implements Encoder {
       out.writeUint32(0);
     }
 
-    if (bpp === 1 || bpp === 2 || bpp === 4 || bpp === 8) {
+    if (bpp === 1 || bpp === 4 || bpp === 8) {
       if (palette !== undefined) {
         const l =
           palette.numColors > implicitPaletteSize
@@ -271,14 +229,6 @@ export class BmpEncoder implements Encoder {
           out.writeByte(255);
           out.writeByte(255);
           out.writeByte(0);
-        } else if (bpp === 2) {
-          for (let pi = 0; pi < 4; ++pi) {
-            const v = pi * 85;
-            out.writeByte(v);
-            out.writeByte(v);
-            out.writeByte(v);
-            out.writeByte(0);
-          }
         } else if (bpp === 4) {
           for (let pi = 0; pi < 16; ++pi) {
             const v = pi * 17;
@@ -306,7 +256,7 @@ export class BmpEncoder implements Encoder {
     }
 
     // Write image data
-    if (bpp === 1 || bpp === 2 || bpp === 4 || bpp === 8) {
+    if (bpp === 1 || bpp === 4 || bpp === 8) {
       let offset = image.byteLength - imageStride;
       const h = image.height;
       for (let y = 0; y < h; ++y) {
@@ -317,15 +267,6 @@ export class BmpEncoder implements Encoder {
 
         if (bpp === 1) {
           out.writeBytes(bytes);
-        } else if (bpp === 2) {
-          const l = bytes.length;
-          for (let xi = 0; xi < l; ++xi) {
-            const b = bytes[xi];
-            const left = b >>> 4;
-            const right = b & 0x0f;
-            const rb = (right << 4) | left;
-            out.writeByte(rb);
-          }
         } else if (bpp === 4) {
           const l = bytes.length;
           for (let xi = 0; xi < l; ++xi) {
