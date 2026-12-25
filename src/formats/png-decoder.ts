@@ -30,6 +30,7 @@ import { Pixel } from '../image/pixel.js';
 import { ImageFormat } from './image-format.js';
 import { Rectangle } from '../common/rectangle.js';
 import { PngPhysicalPixelDimensions } from './png/png-physical-pixel-dimensions.js';
+import { ExifData } from '../exif/exif-data.js';
 
 /**
  * Decode a PNG encoded image.
@@ -783,6 +784,21 @@ export class PngDecoder implements Decoder {
           this._input.skip(4);
           break;
         }
+        case 'eXIf': {
+          const exifBytes = this._input.readRange(chunkSize).toUint8Array();
+          try {
+            const exif = ExifData.fromInputBuffer(
+              new InputBuffer<Uint8Array>({ buffer: exifBytes })
+            );
+            if (!exif.isEmpty) {
+              this._info.exif = exif;
+            }
+          } catch {
+            // ignore
+          }
+          this._input.skip(4);
+          break;
+        }
         case 'gAMA': {
           if (chunkSize !== 4) {
             throw new LibError('Invalid gAMA chunk');
@@ -961,7 +977,20 @@ export class PngDecoder implements Decoder {
    * @throws {LibError} If an invalid checksum or frame number is encountered.
    */
   public decodeFrame(frameIndex: number): MemoryImage | undefined {
-    return guardDecode(() => this._decodeFrame(frameIndex));
+    return guardDecode(() => this.addExif(this._decodeFrame(frameIndex)));
+  }
+
+  /**
+   * The EXIF data is for the whole file, so an animation only stores it in its
+   * first frame.
+   * @param {MemoryImage | undefined} image - The decoded image.
+   * @returns {MemoryImage | undefined} The image with EXIF data attached.
+   */
+  private addExif(image: MemoryImage | undefined): MemoryImage | undefined {
+    if (image !== undefined && this._info.exif !== undefined) {
+      image.exifData = ExifData.from(this._info.exif);
+    }
+    return image;
   }
 
   /**
@@ -1284,7 +1313,7 @@ export class PngDecoder implements Decoder {
     );
     for (let i = 0; i < numFrames; ++i) {
       const frame = this._info.frames[i];
-      const image = this.decodeFrame(i);
+      const image = this._decodeFrame(i);
       if (image === undefined) {
         continue;
       }
@@ -1363,7 +1392,11 @@ export class PngDecoder implements Decoder {
       firstImage.addFrame(lastImage);
     }
 
-    return firstImage;
+    if (firstImage !== undefined) {
+      firstImage.loopCount = this._info.repeat;
+    }
+
+    return this.addExif(firstImage);
   }
 }
 

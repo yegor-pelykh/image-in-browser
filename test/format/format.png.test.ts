@@ -37,6 +37,13 @@ describe('Format: PNG', () => {
   const buck24Hash = 817446904;
   let buck24Image: MemoryImage | undefined = undefined;
 
+  test('decoding an animation keeps the loop count', () => {
+    const image = new MemoryImage({ width: 4, height: 4 });
+    image.addFrame(new MemoryImage({ width: 4, height: 4 }));
+    image.loopCount = 2;
+    expect(decodePng({ data: encodePng({ image }) })!.loopCount).toBe(2);
+  });
+
   /**
    * PNG with luminance and alpha channels.
    */

@@ -17,6 +17,9 @@ import { Palette } from '../image/palette.js';
 import { IccProfile } from '../image/icc-profile.js';
 import { PngPhysicalPixelDimensions } from './png/png-physical-pixel-dimensions.js';
 import { PngCicpData } from './png/png-cicp-data.js';
+import { ExifData } from '../exif/exif-data.js';
+import { hasMixedFrameSizes, largestFrame } from '../common/frame-sizes.js';
+import { FrameType } from '../image/frame-type.js';
 
 /**
  * Options for initializing the PNG encoder.
@@ -435,6 +438,16 @@ export class PngEncoder implements Encoder {
   }
 
   /**
+   * Write the EXIF data chunk.
+   * @param {ExifData} exif - The EXIF data.
+   */
+  private writeExifChunk(exif: ExifData): void {
+    const chunk = new OutputBuffer();
+    exif.write(chunk);
+    PngEncoder.writeChunk(this._output!, 'eXIf', chunk.getBytes());
+  }
+
+  /**
    * Write the palette chunk.
    * @param {Palette} palette - The palette.
    */
@@ -459,7 +472,7 @@ export class PngEncoder implements Encoder {
       PngEncoder.writeChunk(this._output!, 'PLTE', chunk.getBytes());
     }
 
-    if (palette.numChannels === 4) {
+    if (palette.numChannels === 4 || palette.numChannels === 2) {
       const chunk = new OutputBuffer({
         size: palette.numColors,
         bigEndian: true,
@@ -590,6 +603,10 @@ export class PngEncoder implements Encoder {
         this.writeCicpChunk(this._cicpData);
       }
 
+      if (_image.hasExif && !_image.exifData.isEmpty) {
+        this.writeExifChunk(_image.exifData);
+      }
+
       if (_image.hasPalette) {
         if (this._globalQuantizer !== undefined) {
           this.writePalette(this._globalQuantizer.palette);
@@ -715,8 +732,17 @@ export class PngEncoder implements Encoder {
    */
   public encode(opt: EncoderEncodeOptions): Uint8Array {
     checkEncode(opt.image);
-    const image = opt.image;
-    const singleFrame = opt.singleFrame ?? false;
+    let image = opt.image;
+    let singleFrame = opt.singleFrame ?? false;
+
+    if (
+      !singleFrame &&
+      image.frameType === FrameType.sequence &&
+      hasMixedFrameSizes(image)
+    ) {
+      image = largestFrame(image);
+      singleFrame = true;
+    }
 
     if (!image.hasAnimation || singleFrame) {
       this.start(1);
@@ -738,6 +764,9 @@ export class PngEncoder implements Encoder {
       for (const frame of image.frames) {
         if (this._globalQuantizer !== undefined) {
           const newImage = this._globalQuantizer.getIndexImage(frame);
+          if (frame.hasExif) {
+            newImage.exifData = frame.exifData;
+          }
           this.addFrame(newImage);
         } else {
           this.addFrame(frame);

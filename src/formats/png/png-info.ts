@@ -1,6 +1,7 @@
 /** @format */
 
 import { Color } from '../../color/color.js';
+import { ExifData } from '../../exif/exif-data.js';
 import { DecodeInfo } from '../decode-info.js';
 import { PngCicpData } from './png-cicp-data.js';
 import { PngColorType } from './png-color-type.js';
@@ -236,6 +237,16 @@ export class PngInfo implements DecodeInfo {
   /** Sets the CICP (Coding-independent code points) data of the PNG image. */
   public set cicpData(v: PngCicpData | undefined) {
     this._cicpData = v;
+  }
+
+  private exifValue: ExifData | undefined;
+  /** Gets the EXIF data from an eXIf chunk. */
+  public get exif(): ExifData | undefined {
+    return this.exifValue;
+  }
+  /** Sets the EXIF data from an eXIf chunk. */
+  public set exif(v: ExifData | undefined) {
+    this.exifValue = v;
   }
 
   private _repeat = 0;
