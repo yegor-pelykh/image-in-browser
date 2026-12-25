@@ -143,7 +143,7 @@ export class ExifData extends IfdContainer {
       }
       for (const [subName, subDir] of ifd.sub.entries) {
         offsets.set(`${name}.${subName}`, dataOffset);
-        let subSize = 2 + 12 * subDir.size;
+        let subSize = 2 + 12 * subDir.size + 4;
         for (const value of subDir.values) {
           const dataSize = value.dataSize;
           if (dataSize > 4) subSize += dataSize;
@@ -175,8 +175,9 @@ export class ExifData extends IfdContainer {
       this.writeDirectoryLargeValues(out, ifd);
       for (const [subName, subDir] of ifd.sub.entries) {
         const subOffset = offsets.get(`${name}.${subName}`)!;
-        const dataOffset = subOffset + 2 + 12 * subDir.size;
+        const dataOffset = subOffset + 2 + 12 * subDir.size + 4;
         this.writeDirectory(out, subDir, dataOffset);
+        out.writeUint32(0);
         this.writeDirectoryLargeValues(out, subDir);
       }
     }

@@ -518,7 +518,7 @@ export class IfdDirectory {
     }
     // storage for sub-ifd blocks
     for (const [_subName, subDir] of this.sub.entries) {
-      let subSize = 2 + 12 * subDir.size;
+      let subSize = 2 + 12 * subDir.size + 4;
       for (const value of subDir.values) {
         const dataSize = value.dataSize;
         if (dataSize > 4) {

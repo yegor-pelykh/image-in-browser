@@ -48,16 +48,14 @@ export class IfdUndefinedValue extends IfdValue {
   /**
    * Creates an IfdUndefinedValue from input buffer data.
    * @param {InputBuffer<Uint8Array>} data - The input buffer containing the data.
-   * @param {number} [offset] - The offset to start reading from.
    * @param {number} [length] - The length of data to read.
    * @returns {IfdUndefinedValue} The created IfdUndefinedValue instance.
    */
   public static data(
     data: InputBuffer<Uint8Array>,
-    offset?: number,
     length?: number
   ): IfdUndefinedValue {
-    const array = new Uint8Array(data.toUint8Array(offset, length));
+    const array = Uint8Array.from(data.toUint8Array(0, length));
     return new IfdUndefinedValue(array);
   }
 

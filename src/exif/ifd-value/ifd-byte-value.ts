@@ -48,16 +48,14 @@ export class IfdByteValue extends IfdValue {
   /**
    * Creates an IfdByteValue from input buffer data.
    * @param {InputBuffer<Uint8Array>} data - The input buffer containing the data.
-   * @param {number} [offset] - The offset to start reading from.
    * @param {number} [length] - The length of data to read.
    * @returns {IfdByteValue} The created IfdByteValue instance.
    */
   public static data(
     data: InputBuffer<Uint8Array>,
-    offset?: number,
     length?: number
   ): IfdByteValue {
-    const array = data.toUint8Array(offset, length);
+    const array = Uint8Array.from(data.toUint8Array(0, length));
     return new IfdByteValue(array);
   }
 
