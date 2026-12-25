@@ -448,24 +448,24 @@ export class InputBuffer<T extends TypedArray> {
     const b8 = this._buffer[this._offset++] & 0xff;
     if (this._bigEndian) {
       return (
-        BigInt(b1 << 56) |
-        BigInt(b2 << 48) |
-        BigInt(b3 << 40) |
-        BigInt(b4 << 32) |
-        BigInt(b5 << 24) |
-        BigInt(b6 << 16) |
-        BigInt(b7 << 8) |
+        (BigInt(b1) << BigInt(56)) |
+        (BigInt(b2) << BigInt(48)) |
+        (BigInt(b3) << BigInt(40)) |
+        (BigInt(b4) << BigInt(32)) |
+        (BigInt(b5) << BigInt(24)) |
+        (BigInt(b6) << BigInt(16)) |
+        (BigInt(b7) << BigInt(8)) |
         BigInt(b8)
       );
     }
     return (
-      BigInt(b8 << 56) |
-      BigInt(b7 << 48) |
-      BigInt(b6 << 40) |
-      BigInt(b5 << 32) |
-      BigInt(b4 << 24) |
-      BigInt(b3 << 16) |
-      BigInt(b2 << 8) |
+      (BigInt(b8) << BigInt(56)) |
+      (BigInt(b7) << BigInt(48)) |
+      (BigInt(b6) << BigInt(40)) |
+      (BigInt(b5) << BigInt(32)) |
+      (BigInt(b4) << BigInt(24)) |
+      (BigInt(b3) << BigInt(16)) |
+      (BigInt(b2) << BigInt(8)) |
       BigInt(b1)
     );
   }
