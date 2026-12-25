@@ -5,7 +5,8 @@ import type { Color } from '../color/color.js';
 import { ColorRgba8 } from '../color/color-rgba8.js';
 import { Interpolation } from '../common/interpolation.js';
 import { MathUtils } from '../common/math-utils.js';
-import { withoutPalette } from '../common/without-palette.js';
+import { withoutPalette, withoutPalettes } from '../common/without-palette.js';
+import { toRgb8 } from '../common/to-rgb8.js';
 import { NeuralQuantizer } from '../image/neural-quantizer.js';
 import { OctreeQuantizer } from '../image/octree-quantizer.js';
 import type { Quantizer } from '../image/quantizer.js';
@@ -31,6 +32,7 @@ import { ArrayUtils } from '../common/array-utils.js';
 import { DitherScanOrder } from './dither-scan-order.js';
 import { reflectIndex } from './reflect-index.js';
 import { PaletteUint8 } from '../image/palette-uint8.js';
+import type { Pixel } from '../image/pixel.js';
 import { MemoryImageDataFloat32 } from '../image/image-data-float32.js';
 import { filterLinear, linearColor } from '../common/linear-rgb.js';
 
@@ -708,8 +710,38 @@ export interface AdjustColorOptions {
   exposure?: number;
   /** The hue adjustment value. */
   hue?: number;
+  /** The white balance temperature adjustment from -1 to 1. */
+  temperature?: number;
+  /** The white balance tint adjustment from -1 to 1. */
+  tint?: number;
   /** The amount of adjustment to apply. */
   amount?: number;
+  /** The channel to use for masking. */
+  maskChannel?: Channel;
+  /** The mask image. */
+  mask?: MemoryImage;
+}
+
+/**
+ * Options for applying a barrel distortion effect to an image.
+ */
+export interface BarrelDistortionOptions {
+  /** The image to apply the effect to. */
+  image: MemoryImage;
+  /** The radial distortion coefficient. */
+  k1?: number;
+  /** The higher order radial distortion coefficient. */
+  k2?: number;
+  /** The magnification of the result. */
+  zoom?: number;
+  /** The X coordinate of the distortion center. */
+  centerX?: number;
+  /** The Y coordinate of the distortion center. */
+  centerY?: number;
+  /** The interpolation method to use. */
+  interpolation?: Interpolation;
+  /** Whether to interpolate as linear light. */
+  linearBlend?: boolean;
   /** The channel to use for masking. */
   maskChannel?: Channel;
   /** The mask image. */
@@ -958,6 +990,20 @@ export interface DropShadowOptions {
   blur: number;
   /** The color of the shadow. */
   shadowColor?: Color;
+}
+
+/**
+ * Converts **p** to HSL, scaling its normalized channels to 0 to 255 and
+ * treating negative values as 0.
+ * @param {Pixel} p - The pixel to convert.
+ * @returns {number[]} The HSL components.
+ */
+function pixelToHsl(p: Pixel): number[] {
+  return ColorUtils.rgbToHsl(
+    Math.max(p.rNormalized, 0) * 255,
+    Math.max(p.gNormalized, 0) * 255,
+    Math.max(p.bNormalized, 0) * 255
+  );
 }
 
 /**
@@ -1448,23 +1494,26 @@ export abstract class Filter {
     Hmap: number[],
     mode: HistogramEqualizeMode,
     maxChannelValue: number,
+    scale: number,
     maskChannel?: Channel,
     mask?: MemoryImage
   ) {
-    const _maskChannel = maskChannel ?? Channel.luminance;
+    const mc = maskChannel ?? Channel.luminance;
     for (const p of frame) {
       if (frame.hasAlpha && p.a === 0) {
         continue;
       }
       if (mode === HistogramEqualizeMode.grayscale) {
-        const oriLuminance = MathUtils.clamp(p.luminance, 0, maxChannelValue);
+        const oriLuminance =
+          MathUtils.clamp(p.luminance, 0, maxChannelValue) * scale;
         const baseIndex = Math.min(Math.floor(oriLuminance), Hmap.length - 1);
         const frac = oriLuminance - baseIndex;
         const newl = Math.round(
-          Hmap[baseIndex] * (1 - frac) +
-            Hmap[Math.min(baseIndex + 1, Hmap.length - 1)] * frac
+          (Hmap[baseIndex] * (1 - frac) +
+            Hmap[Math.min(baseIndex + 1, Hmap.length - 1)] * frac) /
+            scale
         );
-        const msk = mask?.getPixel(p.x, p.y).getChannelNormalized(_maskChannel);
+        const msk = mask?.getPixel(p.x, p.y).getChannelNormalized(mc);
         if (msk === undefined) {
           p.r = newl;
           p.g = newl;
@@ -1475,17 +1524,24 @@ export abstract class Filter {
           p.b = MathUtils.mix(p.b, newl, msk);
         }
       } else {
-        const hsl = ColorUtils.rgbToHsl(p.r, p.g, p.b);
-        const oriLuminance = MathUtils.clamp(hsl[2], 0, 1) * maxChannelValue;
+        const hsl = pixelToHsl(p);
+        const oriLuminance = MathUtils.clamp(hsl[2], 0, 1) * (Hmap.length - 1);
         const baseIndex = Math.min(Math.floor(oriLuminance), Hmap.length - 1);
         const frac = oriLuminance - baseIndex;
         const newl = Math.round(
-          Hmap[baseIndex] * (1 - frac) +
-            Hmap[Math.min(baseIndex + 1, Hmap.length - 1)] * frac
+          (Hmap[baseIndex] * (1 - frac) +
+            Hmap[Math.min(baseIndex + 1, Hmap.length - 1)] * frac) /
+            scale
         );
         const newRGB = [0, 0, 0];
-        ColorUtils.hslToRgb(hsl[0], hsl[1], newl / maxChannelValue, newRGB);
-        const msk = mask?.getPixel(p.x, p.y).getChannelNormalized(_maskChannel);
+        ColorUtils.hslToRgb(
+          hsl[0],
+          hsl[1],
+          newl / maxChannelValue,
+          newRGB,
+          maxChannelValue
+        );
+        const msk = mask?.getPixel(p.x, p.y).getChannelNormalized(mc);
         if (msk === undefined) {
           p.r = newRGB[0];
           p.g = newRGB[1];
@@ -1580,16 +1636,35 @@ export abstract class Filter {
       exposure = 2 ** exposure;
     }
 
+    let rGain = 1.0;
+    let gGain = 1.0;
+    let bGain = 1.0;
+    if ((opt.temperature ?? 0) !== 0 || (opt.tint ?? 0) !== 0) {
+      const t = MathUtils.clamp(opt.temperature ?? 0, -1, 1) / 2;
+      rGain = 2 ** t;
+      gGain = 2 ** (-MathUtils.clamp(opt.tint ?? 0, -1, 1) / 2);
+      bGain = 2 ** -t;
+      const gray = ColorUtils.getLuminanceRgb(rGain, gGain, bGain);
+      rGain /= gray;
+      gGain /= gray;
+      bGain /= gray;
+    }
+
     const hsv: number[] = [0, 0, 0];
 
     // Without saturation and hue, each channel only depends on itself, so for
     // RGB(A) uint8 images lookup tables give the same result, computed with the
     // same steps as the per-pixel code below.
-    const channelLut = (bl: number, wh: number, md: number): Uint8Array => {
+    const channelLut = (
+      gain: number,
+      bl: number,
+      wh: number,
+      md: number
+    ): Uint8Array => {
       const lut = new Uint8Array(256);
       for (let v = 0; v < 256; ++v) {
         const o = v / 255;
-        let c = o;
+        let c = o * gain;
         if (useBlacksWhitesMids) {
           c = ((c + bl) * wh) ** md;
         }
@@ -1623,16 +1698,19 @@ export abstract class Filter {
         applyRgbLut(
           frame,
           channelLut(
+            rGain,
             useBlacksWhitesMids ? br : 0,
             useBlacksWhitesMids ? wr : 0,
             useBlacksWhitesMids ? mr : 0
           ),
           channelLut(
+            gGain,
             useBlacksWhitesMids ? bg : 0,
             useBlacksWhitesMids ? wg : 0,
             useBlacksWhitesMids ? mg : 0
           ),
           channelLut(
+            bGain,
             useBlacksWhitesMids ? bb : 0,
             useBlacksWhitesMids ? wb : 0,
             useBlacksWhitesMids ? mb : 0
@@ -1640,6 +1718,7 @@ export abstract class Filter {
         );
         continue;
       }
+      const hasColor = frame.numChannels >= 3;
       for (const p of frame) {
         const or = p.rNormalized;
         const og = p.gNormalized;
@@ -1648,6 +1727,12 @@ export abstract class Filter {
         let r = or;
         let g = og;
         let b = ob;
+
+        if (hasColor) {
+          r *= rGain;
+          g *= gGain;
+          b *= bGain;
+        }
 
         if (useBlacksWhitesMids) {
           r = ((r + br) * wr) ** mr;
@@ -1708,6 +1793,93 @@ export abstract class Filter {
   }
 
   /**
+   * Applies, or corrects, the radial distortion of a lens.
+   *
+   * Positive **k1** values give barrel distortion and negative values
+   * pincushion distortion. Channels outside the image are transparent or black
+   * without alpha.
+   *
+   * @param {BarrelDistortionOptions} opt - The barrel distortion options.
+   * @returns {MemoryImage} The modified image.
+   */
+  public static barrelDistortion(opt: BarrelDistortionOptions): MemoryImage {
+    const k1 = opt.k1 ?? 0.2;
+    const k2 = opt.k2 ?? 0;
+    const zoom = opt.zoom ?? 1;
+    const interpolation = opt.interpolation ?? Interpolation.nearest;
+    const maskChannel = opt.maskChannel ?? Channel.luminance;
+
+    const image = withoutPalettes(opt.image);
+
+    if (opt.linearBlend && interpolation !== Interpolation.nearest) {
+      return filterLinear(image, (linear) =>
+        Filter.barrelDistortion({
+          image: linear,
+          k1: k1,
+          k2: k2,
+          zoom: zoom,
+          centerX: opt.centerX,
+          centerY: opt.centerY,
+          interpolation: interpolation,
+          mask: opt.mask,
+          maskChannel: maskChannel,
+        })
+      );
+    }
+
+    let scratch: MemoryImage | undefined = undefined;
+    for (const frame of image.frames) {
+      scratch = copyFrameReusing(frame, scratch);
+      const orig = scratch;
+      const w = frame.width;
+      const h = frame.height;
+      const cx = opt.centerX ?? (w - 1) / 2;
+      const cy = opt.centerY ?? (h - 1) / 2;
+      const invRadiusSqr = 4 / (w * w + h * h);
+      for (const p of frame) {
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        const r2 = (dx * dx + dy * dy) * invRadiusSqr;
+        const scale = (1 + r2 * (k1 + r2 * k2)) / zoom;
+        let x = cx + dx * scale;
+        let y = cy + dy * scale;
+
+        const msk =
+          opt.mask?.getPixel(p.x, p.y).getChannelNormalized(maskChannel) ?? 1;
+
+        if (!(x >= -0.5 && y >= -0.5 && x < w - 0.5 && y < h - 0.5)) {
+          p.setRgba(
+            MathUtils.mix(p.r, 0, msk),
+            MathUtils.mix(p.g, 0, msk),
+            MathUtils.mix(p.b, 0, msk),
+            MathUtils.mix(p.a, 0, msk)
+          );
+          continue;
+        }
+        x = MathUtils.clamp(x, 0, w - 1);
+        y = MathUtils.clamp(y, 0, h - 1);
+        if (interpolation === Interpolation.nearest) {
+          x = Math.round(x);
+          y = Math.round(y);
+        }
+
+        const p2 = orig.getPixelInterpolate(x, y, interpolation);
+        if (msk === 1) {
+          p.set(p2);
+        } else {
+          p.setRgba(
+            MathUtils.mix(p.r, p2.r, msk),
+            MathUtils.mix(p.g, p2.g, msk),
+            MathUtils.mix(p.b, p2.b, msk),
+            MathUtils.mix(p.a, p2.a, msk)
+          );
+        }
+      }
+    }
+    return image;
+  }
+
+  /**
    * Apply the billboard filter to the image.
    *
    * @param {BillboardOptions} opt - Options for the billboard filter.
@@ -1738,8 +1910,8 @@ export abstract class Filter {
       scratch = copyFrameReusing(frame, scratch);
       const orig = scratch;
       for (const p of frame) {
-        const uvX = p.x / (w - 1);
-        const uvY = p.y / (h - 1);
+        const uvX = p.x / Math.max(w - 1, 1);
+        const uvY = p.y / Math.max(h - 1, 1);
 
         const offX = Math.floor(uvX / (grid * stepX));
         const offY = Math.floor(uvY / (grid * stepY));
@@ -1812,7 +1984,7 @@ export abstract class Filter {
         const lr = r * luminanceR;
         const lg = g * luminanceG;
         const lb = b * luminanceB;
-        const l = lr + lg + lb;
+        const l = p.length < 3 ? r : lr + lg + lb;
 
         const mixAmount = MathUtils.clamp((l - 0.45) * 10, 0, 1);
         const branch1R = 2 * r * l;
@@ -2199,6 +2371,15 @@ export abstract class Filter {
       return opt.image;
     }
 
+    const c =
+      mode === ContrastMode.proportional
+        ? (opt.contrast / 100) * (opt.contrast / 100)
+        : opt.contrast / 100 - 0.12;
+    const curve: (i: number) => number =
+      mode === ContrastMode.proportional
+        ? (i) => ((i / 255 - 0.5) * c + 0.5) * 255
+        : (i) => ((Math.tan((i / 128 - 1) * c) + 1) / 2) * 255;
+
     if (
       Filter._contrastCache === undefined ||
       opt.contrast !== Filter._contrastCache.lastContrast ||
@@ -2209,41 +2390,51 @@ export abstract class Filter {
         lastMode: mode,
         contrast: new Uint8Array(256),
       };
-
-      if (mode === ContrastMode.proportional) {
-        const c = (opt.contrast * opt.contrast) / 10000;
-        for (let i = 0; i < 256; ++i) {
-          Filter._contrastCache.contrast[i] = MathUtils.clampInt255(
-            ((i / 255 - 0.5) * c + 0.5) * 255
-          );
-        }
-      } else {
-        /// 0.12 is an arbitrary adjustment to use 100 as mid point
-        const c = opt.contrast / 100 - 0.12;
-        for (let i = 0; i < 256; ++i) {
-          Filter._contrastCache.contrast[i] = MathUtils.clampInt255(
-            ((Math.tan((i / 128 - 1) * c) + 1) / 2) * 255
-          );
-        }
+      for (let i = 0; i < 256; ++i) {
+        Filter._contrastCache.contrast[i] = MathUtils.clampInt255(curve(i));
       }
     }
 
+    const max = image.maxChannelValue;
+    const isFloat = image.formatType === FormatType.float;
+    const apply = (v: number): number => {
+      if (image.format === Format.uint8) {
+        return Filter._contrastCache!.contrast[Math.trunc(v)];
+      }
+      const result = MathUtils.clamp(
+        (curve((v * 255) / max) * max) / 255,
+        0,
+        max
+      );
+      return isFloat ? result : Math.round(result);
+    };
+
     for (const frame of image.frames) {
+      if (
+        opt.mask === undefined &&
+        frame.format === Format.uint8 &&
+        frame.numChannels >= 3
+      ) {
+        applyRgbLut(
+          frame,
+          Filter._contrastCache.contrast,
+          Filter._contrastCache.contrast,
+          Filter._contrastCache.contrast
+        );
+        continue;
+      }
       for (const p of frame) {
         const msk = opt.mask
           ?.getPixel(p.x, p.y)
           .getChannelNormalized(maskChannel);
-        const r = Math.trunc(p.r);
-        const g = Math.trunc(p.g);
-        const b = Math.trunc(p.b);
         if (msk === undefined) {
-          p.r = Filter._contrastCache.contrast[r];
-          p.g = Filter._contrastCache.contrast[g];
-          p.b = Filter._contrastCache.contrast[b];
+          p.r = apply(p.r);
+          p.g = apply(p.g);
+          p.b = apply(p.b);
         } else {
-          p.r = MathUtils.mix(p.r, Filter._contrastCache.contrast[r], msk);
-          p.g = MathUtils.mix(p.g, Filter._contrastCache.contrast[g], msk);
-          p.b = MathUtils.mix(p.b, Filter._contrastCache.contrast[b], msk);
+          p.r = MathUtils.mix(p.r, apply(p.r), msk);
+          p.g = MathUtils.mix(p.g, apply(p.g), msk);
+          p.b = MathUtils.mix(p.b, apply(p.b), msk);
         }
       }
     }
@@ -2418,15 +2609,16 @@ export abstract class Filter {
    * @returns {MemoryImage} The Bayer-dithered image.
    */
   public static ditherImageBayer(opt: DitherImageBayerOptions): MemoryImage {
+    const image = toRgb8(opt.image);
     const kernel: DitherKernel = opt.kernel ?? DitherKernel.bayer4x4;
     const strength: number = opt.strength ?? 1;
-    const quantizer = opt.quantizer ?? new NeuralQuantizer(opt.image);
+    const quantizer = opt.quantizer ?? new NeuralQuantizer(image);
 
     const matrix = bayerMatrices.get(kernel)!;
     const n = matrix.length;
 
-    const height = opt.image.height;
-    const width = opt.image.width;
+    const height = image.height;
+    const width = image.width;
 
     const palette = quantizer.palette;
     const indexedImage = new MemoryImage({
@@ -2439,7 +2631,7 @@ export abstract class Filter {
     for (let y = 0; y < height; y++) {
       const row = matrix[y % n];
       for (let x = 0; x < width; x++) {
-        const pc = opt.image.getPixel(x, y);
+        const pc = image.getPixel(x, y);
         // Centered threshold in the range [-0.5, 0.5).
         const t = row[x % n] - 0.5;
         const d = t * 255 * strength;
@@ -2484,8 +2676,7 @@ export abstract class Filter {
    * @returns {MemoryImage} The dithered image
    */
   public static ditherImage(opt: DitherImageOptions): MemoryImage {
-    // The error is diffused through color values, not palette indices.
-    let image = opt.image;
+    let image = toRgb8(opt.image);
     if (image.hasPalette) {
       image = withoutPalette(image);
     }
@@ -2708,8 +2899,8 @@ export abstract class Filter {
     const s = Math.sin(angle);
     const c = Math.cos(angle);
     for (const frame of image.frames) {
-      const w = frame.width - 1;
-      const h = frame.height - 1;
+      const w = Math.max(frame.width - 1, 1);
+      const h = Math.max(frame.height - 1, 1);
       const cntX = (opt.centerX ?? Math.trunc(w / 2)) / w;
       const cntY = (opt.centerY ?? Math.trunc(h / 2)) / h;
 
@@ -3140,7 +3331,7 @@ export abstract class Filter {
         grayscaleUint8(frame.toUint8Array(), frame.numChannels, amount);
       } else {
         for (const p of frame) {
-          const l = ColorUtils.getLuminanceRgb(p.r, p.g, p.b);
+          const l = p.luminance;
           const msk = opt.mask
             ?.getPixel(p.x, p.y)
             .getChannelNormalized(maskChannel);
@@ -3446,7 +3637,9 @@ export abstract class Filter {
     for (const frame of image.frames) {
       for (const p of frame) {
         const y =
-          0.3 * p.rNormalized + 0.59 * p.gNormalized + 0.11 * p.bNormalized;
+          p.length < 3
+            ? p.rNormalized
+            : 0.3 * p.rNormalized + 0.59 * p.gNormalized + 0.11 * p.bNormalized;
         if (outputColor) {
           const l = Math.max(0, y - threshold);
           const sl = Math.sign(l);
@@ -3898,6 +4091,7 @@ export abstract class Filter {
    * @returns {MemoryImage} The quantized image.
    */
   public static quantize(opt: QuantizeOptions): MemoryImage {
+    const src = toRgb8(opt.image);
     const numberOfColors = opt.numberOfColors ?? 256;
     const method = opt.method ?? QuantizeMethod.neuralNet;
     const dither = opt.dither ?? DitherKernel.none;
@@ -3906,9 +4100,9 @@ export abstract class Filter {
 
     let quantizer: Quantizer | undefined = undefined;
     if (method === QuantizeMethod.octree || numberOfColors < 4) {
-      quantizer = new OctreeQuantizer(opt.image, numberOfColors);
+      quantizer = new OctreeQuantizer(src, numberOfColors);
     } else if (method === QuantizeMethod.neuralNet) {
-      quantizer = new NeuralQuantizer(opt.image, numberOfColors);
+      quantizer = new NeuralQuantizer(src, numberOfColors);
     } else {
       quantizer = new BinaryQuantizer();
     }
@@ -3918,7 +4112,7 @@ export abstract class Filter {
       (ditherSerpentine ? DitherScanOrder.serpentine : DitherScanOrder.raster);
 
     return Filter.ditherImage({
-      image: opt.image,
+      image: src,
       quantizer: quantizer,
       kernel: dither,
       scanOrder: order,
@@ -4035,7 +4229,7 @@ export abstract class Filter {
           blue === Channel.luminance ||
           alpha === Channel.luminance
         ) {
-          l[4] = ColorUtils.getLuminanceRgb(l[0], l[1], l[2]);
+          l[4] = p.luminance;
         }
         p.r = l[red];
         p.g = l[green];
@@ -4173,7 +4367,7 @@ export abstract class Filter {
         const r = p.rNormalized;
         const g = p.gNormalized;
         const b = p.bNormalized;
-        const y = ColorUtils.getLuminanceRgb(r, g, b);
+        const y = p.luminanceNormalized;
         const msk = opt.mask
           ?.getPixel(p.x, p.y)
           .getChannelNormalized(maskChannel);
@@ -4410,14 +4604,15 @@ export abstract class Filter {
       } else {
         if (max !== 0) {
           for (const p of frame) {
+            const level = image.numChannels === 1 ? p.r : p.g;
             if (mode === SolarizeMode.highlights) {
-              if (p.g > thresholdRange) {
+              if (level > thresholdRange) {
                 p.r = max - p.r;
                 p.g = max - p.g;
                 p.b = max - p.b;
               }
             } else {
-              if (p.g < thresholdRange) {
+              if (level < thresholdRange) {
                 p.r = max - p.r;
                 p.g = max - p.g;
                 p.b = max - p.b;
@@ -4428,23 +4623,37 @@ export abstract class Filter {
       }
     }
 
-    // max value and zero are used to improve contrast
-    const a: number = 0;
-    const b: number = max;
+    const a = 0;
+    const b = max;
 
-    const ext = image.getColorExtremes();
+    const numColorChannels =
+      image.numChannels === 2 ? 1 : Math.min(image.numChannels, 3);
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const p of image) {
+      for (let c = 0; c < numColorChannels; ++c) {
+        const v = p.getChannel(c);
+        if (v < mn) {
+          mn = v;
+        }
+        if (v > mx) {
+          mx = v;
+        }
+      }
+    }
 
-    if (ext.min === ext.max) {
+    if (mn === mx) {
       return image;
     }
 
-    if (ext.min !== a || ext.max !== b) {
+    const fm = mn;
+    const fM = mx;
+    if (mn !== a || mx !== b) {
       for (const frame of image.frames) {
         for (const p of frame) {
-          p.r = ((p.r - ext.min) / (ext.max - ext.min)) * (b - a) + a;
-          p.g = ((p.g - ext.min) / (ext.max - ext.min)) * (b - a) + a;
-          p.b = ((p.b - ext.min) / (ext.max - ext.min)) * (b - a) + a;
-          p.a = ((p.a - ext.min) / (ext.max - ext.min)) * (b - a) + a;
+          p.r = ((p.r - fm) / (fM - fm)) * (b - a) + a;
+          p.g = ((p.g - fm) / (fM - fm)) * (b - a) + a;
+          p.b = ((p.b - fm) / (fM - fm)) * (b - a) + a;
         }
       }
     }
@@ -4491,8 +4700,8 @@ export abstract class Filter {
     for (const frame of image.frames) {
       scratch = copyFrameReusing(frame, scratch);
       const orig = scratch;
-      const w = frame.width - 1;
-      const h = frame.height - 1;
+      const w = Math.max(frame.width - 1, 1);
+      const h = Math.max(frame.height - 1, 1);
       const cx = opt.centerX ?? Math.trunc(frame.width / 2);
       const cy = opt.centerY ?? Math.trunc(frame.height / 2);
       const nCntX = 2 * (cx / w) - 1;
@@ -4575,8 +4784,8 @@ export abstract class Filter {
 
     const image = opt.image.hasPalette ? withoutPalette(opt.image) : opt.image;
 
-    const h = image.height - 1;
-    const w = image.width - 1;
+    const h = Math.max(image.height - 1, 1);
+    const w = Math.max(image.width - 1, 1);
     const cr = opt.color?.rNormalized ?? 0;
     const cg = opt.color?.gNormalized ?? 0;
     const cb = opt.color?.bNormalized ?? 0;
@@ -4584,8 +4793,8 @@ export abstract class Filter {
     const aspect = w / h;
     for (const frame of image.frames) {
       for (const p of frame) {
-        const dx = (0.5 - p.x / w) * aspect;
-        const dy = 0.5 - p.y / h;
+        const dx = image.width > 1 ? (0.5 - p.x / w) * aspect : 0;
+        const dy = image.height > 1 ? 0.5 - p.y / h : 0;
 
         let d = Math.sqrt(dx * dx + dy * dy);
         d = 1 - MathUtils.smoothStep(end, start, d);
@@ -4630,6 +4839,7 @@ export abstract class Filter {
     let image = opt.image;
     if (image.hasPalette) {
       image = image.convert({
+        format: image.palette!.format,
         numChannels: Math.max(image.numChannels, 3),
       });
     }
@@ -4652,12 +4862,12 @@ export abstract class Filter {
       Math.max(0, opt.outputRangeMax ?? image.maxChannelValue),
       image.maxChannelValue
     );
-    const numOutputBin = outputRangeMax - outputRangeMin + 1;
+    const maxBin = Math.min(Math.ceil(image.maxChannelValue), 0xffff);
+    const scale = maxBin / image.maxChannelValue;
+    const minOutputBin = outputRangeMin * scale;
+    const maxOutputBin = outputRangeMax * scale;
     for (const frame of image.frames) {
-      const H = ArrayUtils.generate<number>(
-        Math.ceil(image.maxChannelValue) + 1,
-        (_) => 0
-      );
+      const H = ArrayUtils.generate<number>(maxBin + 1, (_) => 0);
       let validPixelCounts = 0;
       for (const p of frame) {
         if (image.hasAlpha && p.a === 0) {
@@ -4666,25 +4876,22 @@ export abstract class Filter {
         const l =
           mode === HistogramEqualizeMode.grayscale
             ? p.luminance
-            : ColorUtils.rgbToHsl(p.r, p.g, p.b)[2] * image.maxChannelValue;
-        H[Math.round(l)]++;
+            : pixelToHsl(p)[2] * image.maxChannelValue;
+        H[MathUtils.clamp(Math.round(l * scale), 0, maxBin)]++;
         validPixelCounts++;
       }
       if (validPixelCounts === 0) continue;
-      const numPixelPerBin = validPixelCounts / numOutputBin;
-      const Hmap = ArrayUtils.generate<number>(
-        Math.ceil(image.maxChannelValue) + 1,
-        (x) => x
-      );
+      const numPixelPerBin =
+        validPixelCounts / (maxOutputBin - minOutputBin + 1);
+      const Hmap = ArrayUtils.generate<number>(maxBin + 1, (x) => x);
       let pCounter = 0;
       for (let l = 0; l < H.length / 2; ++l) {
-        Hmap[l] = Math.round(pCounter / numPixelPerBin) + outputRangeMin;
+        Hmap[l] = Math.round(pCounter / numPixelPerBin) + minOutputBin;
         pCounter += H[l];
       }
       pCounter = 0;
       for (let l = H.length - 1; l >= H.length / 2; --l) {
-        Hmap[l] =
-          outputRangeMax - Math.round(Math.trunc(pCounter / numPixelPerBin));
+        Hmap[l] = maxOutputBin - Math.trunc(pCounter / numPixelPerBin);
         pCounter += H[l];
       }
       Filter.applyHistogramTransform(
@@ -4692,6 +4899,7 @@ export abstract class Filter {
         Hmap,
         mode,
         image.maxChannelValue,
+        scale,
         maskChannel,
         opt.mask
       );
@@ -4719,6 +4927,7 @@ export abstract class Filter {
     let image = opt.image;
     if (image.hasPalette) {
       image = image.convert({
+        format: image.palette!.format,
         numChannels: Math.max(image.numChannels, 3),
       });
     }
@@ -4741,11 +4950,12 @@ export abstract class Filter {
       Math.max(0, opt.outputRangeMax ?? image.maxChannelValue),
       image.maxChannelValue
     );
+    const maxBin = Math.min(Math.ceil(image.maxChannelValue), 0xffff);
+    const scale = maxBin / image.maxChannelValue;
+    const minOutputBin = outputRangeMin * scale;
+    const maxOutputBin = outputRangeMax * scale;
     for (const frame of image.frames) {
-      const H = ArrayUtils.generate<number>(
-        Math.ceil(image.maxChannelValue) + 1,
-        (_) => 0
-      );
+      const H = ArrayUtils.generate<number>(maxBin + 1, (_) => 0);
       let validPixelCounts = 0;
       for (const p of frame) {
         if (image.hasAlpha && p.a === 0) {
@@ -4754,8 +4964,8 @@ export abstract class Filter {
         const l =
           mode === HistogramEqualizeMode.grayscale
             ? p.luminance
-            : ColorUtils.rgbToHsl(p.r, p.g, p.b)[2] * image.maxChannelValue;
-        H[Math.round(l)]++;
+            : pixelToHsl(p)[2] * image.maxChannelValue;
+        H[MathUtils.clamp(Math.round(l * scale), 0, maxBin)]++;
         validPixelCounts++;
       }
       if (validPixelCounts === 0) continue;
@@ -4772,26 +4982,23 @@ export abstract class Filter {
         }
       }
       highPercentileBin = Math.min(
-        Math.ceil(image.maxChannelValue),
+        maxBin,
         Math.max(lowPercentileBin + 1, highPercentileBin)
       );
       lowPercentileBin = Math.max(
         0,
         Math.min(lowPercentileBin, highPercentileBin - 1)
       );
-      const Hmap = ArrayUtils.generate(
-        Math.ceil(image.maxChannelValue) + 1,
-        (x) => x
-      );
+      const Hmap = ArrayUtils.generate<number>(maxBin + 1, (x) => x);
       const inputDynamicRange = highPercentileBin - lowPercentileBin;
-      const outputDynamicRange = outputRangeMax - outputRangeMin;
+      const outputDynamicRange = maxOutputBin - minOutputBin;
       for (let l = 0; l < H.length; ++l) {
         const newIntensityLv =
           ((l - lowPercentileBin) * outputDynamicRange) / inputDynamicRange +
-          outputRangeMin;
+          minOutputBin;
         Hmap[l] = Math.max(
-          outputRangeMin,
-          Math.min(Math.round(newIntensityLv), outputRangeMax)
+          minOutputBin,
+          Math.min(Math.round(newIntensityLv), maxOutputBin)
         );
       }
       Filter.applyHistogramTransform(
@@ -4799,6 +5006,7 @@ export abstract class Filter {
         Hmap,
         mode,
         image.maxChannelValue,
+        scale,
         maskChannel,
         opt.mask
       );
