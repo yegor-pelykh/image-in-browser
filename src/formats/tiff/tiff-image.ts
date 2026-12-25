@@ -13,11 +13,11 @@ import { LibError } from '../../error/lib-error.js';
 import { ExifTagNameToID } from '../../exif/exif-tag.js';
 import { IfdValueType, IfdValueTypeSize } from '../../exif/ifd-value-type.js';
 import { MemoryImage } from '../../image/image.js';
+import type { Pixel } from '../../image/pixel.js';
 import { guardDecode } from '../guard-decode.js';
 import { JpegColorMode } from '../jpeg/jpeg-color-mode.js';
 import { JpegData } from '../jpeg/jpeg-data.js';
 import { JpegDecoder } from '../jpeg-decoder.js';
-import { TiffBitReader } from './tiff-bit-reader.js';
 import { TiffCompression } from './tiff-compression.js';
 import { TiffEntry } from './tiff-entry.js';
 import { TiffFaxDecoder } from './tiff-fax-decoder.js';
@@ -430,6 +430,17 @@ export class TiffImage {
   }
 
   /**
+   * Whether a byte holds more than one sample.
+   */
+  private get isPacked(): boolean {
+    return (
+      this._bitsPerSample === 1 ||
+      this._bitsPerSample === 2 ||
+      this._bitsPerSample === 4
+    );
+  }
+
+  /**
    * Constructs a new TiffImage instance.
    * @param {InputBuffer<Uint8Array>} p - The input buffer containing the TIFF image data.
    */
@@ -520,7 +531,7 @@ export class TiffImage {
       return;
     }
 
-    if (this._colorMap !== undefined && this._bitsPerSample === 8) {
+    if (this._colorMap !== undefined && this._bitsPerSample <= 8) {
       const cm = this._colorMap;
       const len = cm.length;
       for (let i = 0; i < len; ++i) {
@@ -605,7 +616,7 @@ export class TiffImage {
           this._imageType = TiffImageType.bilevel;
         } else if (this._bitsPerSample === 4 && this._samplesPerPixel === 1) {
           this._imageType = TiffImageType.gray4bit;
-        } else if (this._bitsPerSample % 8 === 0) {
+        } else if (this.isPacked || this._bitsPerSample % 8 === 0) {
           if (this._samplesPerPixel === 1) {
             this._imageType = TiffImageType.gray;
           } else if (this._samplesPerPixel === 2) {
@@ -616,7 +627,7 @@ export class TiffImage {
         }
         break;
       case TiffPhotometricType.rgb:
-        if (this._bitsPerSample % 8 === 0) {
+        if (this.isPacked || this._bitsPerSample % 8 === 0) {
           if (this._samplesPerPixel === 3) {
             this._imageType = TiffImageType.rgb;
           } else if (this._samplesPerPixel === 4) {
@@ -630,7 +641,7 @@ export class TiffImage {
         if (
           this._samplesPerPixel === 1 &&
           this._colorMap !== undefined &&
-          (this._bitsPerSample === 4 ||
+          (this.isPacked ||
             this._bitsPerSample === 8 ||
             this._bitsPerSample === 16)
         ) {
@@ -745,15 +756,55 @@ export class TiffImage {
   }
 
   /**
-   * Decodes a bilevel tile from the input buffer and writes the decoded data to the image.
-   *
+   * Restores the samples of a tile or strip from their differences to the
+   * pixel on their left, as LZW and Deflate data can store them.
+   * @param {InputBuffer<Uint8Array>} data - The uncompressed tile data.
+   */
+  private undoPredictor(data: InputBuffer<Uint8Array>): void {
+    if (this._predictor !== 2 && this._predictor !== 3) {
+      return;
+    }
+    const bytes = data.buffer;
+    const sampleBytes = this._bitsPerSample >> 3;
+    const rowSamples = this._tileWidth * this._samplesPerPixel;
+    const rowBytes = rowSamples * sampleBytes;
+    const isFloat = this._predictor === 3;
+    const size = isFloat ? 1 : sampleBytes;
+    const stride = this._samplesPerPixel * size;
+    const low = data.bigEndian ? size - 1 : 0;
+    const next = data.bigEndian ? -1 : 1;
+    const grouped = isFloat ? new Uint8Array(rowBytes) : undefined;
+
+    for (let row = 0; row + rowBytes <= bytes.length; row += rowBytes) {
+      for (let i = row + stride; i < row + rowBytes; i += size) {
+        let carry = 0;
+        for (let b = 0, j = i + low; b < size; ++b, j += next) {
+          carry += bytes[j] + bytes[j - stride];
+          bytes[j] = carry & 0xff;
+          carry >>= 8;
+        }
+      }
+      if (grouped !== undefined) {
+        grouped.set(bytes.subarray(row, row + rowBytes));
+        for (let b = 0; b < sampleBytes; ++b) {
+          const place = data.bigEndian ? b : sampleBytes - 1 - b;
+          for (let i = 0; i < rowSamples; ++i) {
+            bytes[row + i * sampleBytes + place] = grouped[b * rowSamples + i];
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Decode a tile or strip with 1, 2 or 4 bits per sample.
    * @param {InputBuffer<Uint8Array>} p - The input buffer containing the encoded tile data.
    * @param {MemoryImage} image - The image object where the decoded tile data will be written.
    * @param {number} tileX - The x-coordinate of the tile in the image.
    * @param {number} tileY - The y-coordinate of the tile in the image.
    * @throws {LibError} Throws an error if the compression type is unsupported.
    */
-  private decodeBilevelTile(
+  private decodePackedTile(
     p: InputBuffer<Uint8Array>,
     image: MemoryImage,
     tileX: number,
@@ -767,101 +818,86 @@ export class TiffImage {
 
     const byteCount = this._tileByteCounts![tileIndex];
 
-    let byteData: InputBuffer<Uint8Array> | undefined = undefined;
+    const rows = this.rowsInTile(outY);
+    const rowBytes =
+      (this._tileWidth * this._samplesPerPixel * this._bitsPerSample + 7) >> 3;
+    const size = rowBytes * rows;
+
+    const isFax =
+      this._compression === TiffCompression.ccittRle ||
+      this._compression === TiffCompression.ccittFax3 ||
+      this._compression === TiffCompression.ccittFax4;
+    if (isFax && (this._bitsPerSample !== 1 || this._samplesPerPixel !== 1)) {
+      throw new LibError('Fax compression needs 1 bit per pixel');
+    }
+
+    let byteData: InputBuffer<Uint8Array> = p;
     if (this._compression === TiffCompression.packBits) {
-      // Since the decompressed data will still be packed
-      // 8 pixels into 1 byte, calculate bytesInThisTile
-      let bytesInThisTile = 0;
-      if (this._tileWidth % 8 === 0) {
-        bytesInThisTile = Math.trunc(this._tileWidth / 8) * this._tileHeight;
-      } else {
-        bytesInThisTile =
-          (Math.trunc(this._tileWidth / 8) + 1) * this._tileHeight;
-      }
       byteData = new InputBuffer<Uint8Array>({
-        buffer: new Uint8Array(this._tileWidth * this._tileHeight),
+        buffer: new Uint8Array(size),
       });
       this.decodePackBits(
         InputBuffer.from(p, 0, byteCount),
-        bytesInThisTile,
+        size,
         byteData.buffer
       );
     } else if (this._compression === TiffCompression.lzw) {
       byteData = new InputBuffer<Uint8Array>({
-        buffer: new Uint8Array(this._tileWidth * this._tileHeight),
+        buffer: new Uint8Array(size),
       });
-
-      const decoder = new LzwDecoder();
-      decoder.decode(InputBuffer.from(p, 0, byteCount), byteData.buffer);
-
-      // Horizontal Differencing Predictor
-      if (this._predictor === 2) {
-        let count = 0;
-        for (let j = 0; j < this._height; j++) {
-          count = this._samplesPerPixel * (j * this._width + 1);
-          for (
-            let i = this._samplesPerPixel;
-            i < this._width * this._samplesPerPixel;
-            i++
-          ) {
-            const b =
-              byteData.get(count) + byteData.get(count - this._samplesPerPixel);
-            byteData.set(count, b);
-            count++;
-          }
-        }
+      try {
+        new LzwDecoder().decode(
+          InputBuffer.from(p, 0, byteCount),
+          byteData.buffer
+        );
+      } catch {
+        // ignore
       }
     } else if (this._compression === TiffCompression.ccittRle) {
       byteData = new InputBuffer<Uint8Array>({
         buffer: new Uint8Array(this._tileWidth * this._tileHeight),
       });
       try {
-        const decoder = new TiffFaxDecoder({
+        new TiffFaxDecoder({
           fillOrder: this._fillOrder,
           width: this._tileWidth,
           height: this._tileHeight,
-        });
-        decoder.decode1D(byteData, p, 0, this._tileHeight);
-      } catch (_) {
-        // skip
+        }).decode1D(byteData, p, 0, this._tileHeight);
+      } catch {
+        // ignore
       }
     } else if (this._compression === TiffCompression.ccittFax3) {
       byteData = new InputBuffer<Uint8Array>({
         buffer: new Uint8Array(this._tileWidth * this._tileHeight),
       });
       try {
-        const decoder = new TiffFaxDecoder({
+        new TiffFaxDecoder({
           fillOrder: this._fillOrder,
           width: this._tileWidth,
           height: this._tileHeight,
-        });
-        decoder.decode2D(byteData, p, 0, this._tileHeight, this._t4Options);
-      } catch (_) {
-        // skip
+        }).decode2D(byteData, p, 0, this._tileHeight, this._t4Options);
+      } catch {
+        // ignore
       }
     } else if (this._compression === TiffCompression.ccittFax4) {
       byteData = new InputBuffer<Uint8Array>({
         buffer: new Uint8Array(this._tileWidth * this._tileHeight),
       });
       try {
-        const decoder = new TiffFaxDecoder({
+        new TiffFaxDecoder({
           fillOrder: this._fillOrder,
           width: this._tileWidth,
           height: this._tileHeight,
-        });
-        decoder.decodeT6(byteData, p, 0, this._tileHeight, this._t6Options);
-      } catch (_) {
-        // skip
+        }).decodeT6(byteData, p, 0, this._tileHeight, this._t6Options);
+      } catch {
+        // ignore
       }
     } else if (
       this._compression === TiffCompression.zip ||
       this._compression === TiffCompression.deflate
     ) {
-      const data = p.toUint8Array(0, byteCount);
-      // The bits are packed 8 pixels to a byte.
-      const maxBytes = ((this._tileWidth + 7) >> 3) * this._tileHeight;
       byteData = new InputBuffer<Uint8Array>({
-        buffer: inflate(data, maxBytes),
+        buffer: inflate(p.toUint8Array(0, byteCount), size),
       });
     } else if (this._compression === TiffCompression.none) {
       byteData = p;
@@ -869,21 +905,34 @@ export class TiffImage {
       throw new LibError(`Unsupported Compression Type: ${this._compression}`);
     }
 
-    const br = new TiffBitReader(byteData);
-    const mx = image.maxChannelValue;
-    const black = this._isWhiteZero ? mx : 0;
-    const white = this._isWhiteZero ? 0 : mx;
-
-    for (let y = 0, py = outY; y < this._tileHeight; ++y, ++py) {
-      for (let x = 0, px = outX; x < this._tileWidth; ++x, ++px) {
-        if (py >= image.height || px >= image.width) break;
-        if (br.readBits(1) === 0) {
-          image.setPixelRgb(px, py, black, 0, 0);
-        } else {
-          image.setPixelRgb(px, py, white, 0, 0);
+    const bits = this._bitsPerSample;
+    const mask = (1 << bits) - 1;
+    const numSamples = Math.min(this._samplesPerPixel, image.numChannels);
+    const endX = Math.min(this._tileWidth, image.width - outX);
+    const endY = Math.min(rows, image.height - outY);
+    let pixel: Pixel | undefined = undefined;
+    for (let y = 0; y < endY; ++y) {
+      const row = y * rowBytes;
+      for (let x = 0; x < endX; ++x) {
+        pixel = image.getPixel(outX + x, outY + y, pixel);
+        const dst = pixel;
+        for (let c = 0; c < numSamples; ++c) {
+          const bit = (x * this._samplesPerPixel + c) * bits;
+          const index = row + (bit >> 3);
+          if (index >= byteData.length) {
+            return;
+          }
+          let v = (byteData.get(index) >> (8 - bits - (bit & 7))) & mask;
+          if (this._isWhiteZero && c === 0) {
+            v = mask - v;
+          }
+          if (image.hasPalette) {
+            dst.index = v;
+          } else {
+            dst.setChannel(c, v);
+          }
         }
       }
-      br.flushByte();
     }
   }
 
@@ -904,10 +953,12 @@ export class TiffImage {
     tileX: number,
     tileY: number
   ): void {
-    // Read the data, uncompressing as needed. There are four cases:
-    // bilevel, palette-RGB, 4-bit grayscale, and everything else.
-    if (this._imageType === TiffImageType.bilevel) {
-      this.decodeBilevelTile(p, image, tileX, tileY);
+    if (
+      this.isPacked &&
+      this._imageType !== TiffImageType.invalid &&
+      (this._samplesPerPixel === 1 || this._planarConfiguration === 1)
+    ) {
+      this.decodePackedTile(p, image, tileX, tileY);
       return;
     }
     if (this._imageType === TiffImageType.yCbCrSub) {
@@ -939,31 +990,19 @@ export class TiffImage {
       } else if (this._compression === TiffCompression.lzw) {
         byteData = new InputBuffer<Uint8Array>({
           buffer: new Uint8Array(bytesInThisTile),
+          bigEndian: p.bigEndian,
         });
         const decoder = new LzwDecoder();
         try {
           decoder.decode(InputBuffer.from(p, 0, byteCount), byteData.buffer);
-        } catch (e) {
+        } catch {
           // ignore
         }
-        // Horizontal Differencing Predictor
-        if (this._predictor === 2) {
-          let count = 0;
-          for (let j = 0; j < rows; j++) {
-            count = this._samplesPerPixel * (j * this._tileWidth + 1);
-            const len = this._tileWidth * this._samplesPerPixel;
-            for (let i = this._samplesPerPixel; i < len; i++) {
-              const v =
-                byteData.get(count) +
-                byteData.get(count - this._samplesPerPixel);
-              byteData.set(count, v);
-              count++;
-            }
-          }
-        }
+        this.undoPredictor(byteData);
       } else if (this._compression === TiffCompression.packBits) {
         byteData = new InputBuffer<Uint8Array>({
           buffer: new Uint8Array(bytesInThisTile),
+          bigEndian: p.bigEndian,
         });
         this.decodePackBits(
           InputBuffer.from(p, 0, byteCount),
@@ -977,7 +1016,9 @@ export class TiffImage {
         const data = p.toUint8Array(0, byteCount);
         byteData = new InputBuffer<Uint8Array>({
           buffer: inflate(data, bytesInThisTile),
+          bigEndian: p.bigEndian,
         });
+        this.undoPredictor(byteData);
       } else if (
         this._compression === TiffCompression.oldJpeg ||
         this._compression === TiffCompression.jpeg
@@ -1002,7 +1043,10 @@ export class TiffImage {
 
       const rgb: number[] = [0, 0, 0];
 
+      const dataStart = byteData.offset;
+      const rowBytes = this._tileWidth * this._samplesPerPixel * sampleBytes;
       for (let y = 0, py = outY; y < this._tileHeight; ++y, ++py) {
+        byteData.offset = dataStart + y * rowBytes;
         for (let x = 0, px = outX; x < this._tileWidth; ++x, ++px) {
           if (byteData.isEOS || px >= this._width || py >= this._height) {
             break;
@@ -1829,7 +1873,7 @@ export class TiffImage {
       format: format,
       numChannels: numChannels,
       withPalette: hasPalette,
-      paletteFormat: format,
+      paletteFormat: this.isPacked ? Format.uint8 : format,
     });
 
     if (hasPalette) {
@@ -1837,7 +1881,10 @@ export class TiffImage {
       const cm = this._colorMap!;
       const numChannels = 3;
       // Only support RGB palettes
-      const numColors = Math.trunc(cm.length / numChannels);
+      const numColors = Math.min(
+        Math.trunc(cm.length / numChannels),
+        p.numColors
+      );
       let ri = this._colorMapRed;
       let gi = this._colorMapGreen;
       let bi = this._colorMapBlue;

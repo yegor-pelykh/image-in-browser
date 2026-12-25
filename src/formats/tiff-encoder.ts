@@ -99,18 +99,35 @@ export class TiffEncoder implements Encoder {
     image: MemoryImage,
     skipExif: boolean
   ): number {
-    if (image.exifData.size > 0 && !skipExif) {
-      ifd0.copyFrom(image.exifData.imageIfd);
+    let frame = image;
+
+    if (frame.exifData.size > 0 && !skipExif) {
+      ifd0.copyFrom(frame.exifData.imageIfd);
     }
 
-    const frame = image.isHdrFormat
-      ? image.convert({
-          format: Format.uint8,
-        })
-      : image;
+    let allOpaque = true;
+    if (frame.hasPalette && frame.numChannels === 4) {
+      for (const p of frame) {
+        if (p.aNormalized !== 1) {
+          allOpaque = false;
+          break;
+        }
+      }
+    }
+    const keepsFormat = frame.hasPalette
+      ? frame.numChannels === 3 || (frame.numChannels === 4 && allOpaque)
+      : frame.numChannels === 1;
+
+    if (
+      frame.isHdrFormat ||
+      (frame.hasPalette && frame.numChannels < 3) ||
+      (frame.bitsPerChannel < 8 && !keepsFormat)
+    ) {
+      frame = frame.convert({ format: Format.uint8 });
+    }
 
     const type =
-      frame.numChannels === 1
+      frame.numChannels === 1 || (frame.numChannels === 2 && !frame.hasPalette)
         ? TiffPhotometricType.blackIsZero
         : frame.hasPalette
           ? TiffPhotometricType.palette
@@ -145,11 +162,12 @@ export class TiffEncoder implements Encoder {
     if (frame.hasPalette) {
       const p = frame.palette!;
       const numCh = 3;
-      const numC = p.numColors;
+      const numC = 1 << frame.bitsPerChannel;
+      const numUsed = Math.min(numC, p.numColors);
       const colorMap = new Uint16Array(numC * numCh);
-      for (let c = 0, ci = 0; c < numCh; ++c) {
-        for (let i = 0; i < numC; ++i) {
-          colorMap[ci++] = Math.trunc(p.get(i, c)) << 8;
+      for (let c = 0; c < numCh; ++c) {
+        for (let i = 0; i < numUsed; ++i) {
+          colorMap[c * numC + i] = Math.trunc(p.get(i, c)) << 8;
         }
       }
 
