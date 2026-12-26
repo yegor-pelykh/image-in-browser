@@ -7,8 +7,10 @@
 - [**Usage Examples**](#usage-examples)
 - [**Documentation**](#documentation)
 - [**Performance Considerations**](#performance-considerations)
+- [**Testing**](#testing)
 - [**Contributing**](#contributing)
 - [**Support the Project**](#support-the-project)
+- [**License**](#license)
 - [**Useful Links**](#useful-links)
 
 <h1 id="introduction">🌟 Introduction</h1>
@@ -21,12 +23,12 @@ Key Features:
 - Developed entirely in TypeScript, compiled to JavaScript
 - No external dependencies - lightweight and efficient
 - A modern ES (ECMAScript) module for seamless integration
-- Reads and writes a wide range of image formats, including animated GIF, APNG and WebP
+- Reads and writes a wide range of image formats, including animated GIF, APNG and WebP, multi-page TIFF and Farbfeld
 - WebP encoding in both lossless and lossy modes
-- Unified `MemoryImage` model with 12 pixel formats (uint1–uint32, int8–int32, float16–float64), palettes and multi-frame animation
-- 40+ filters and 15 transforms for resizing, cropping, rotating, blurring, dithering, quantization and tone mapping
-- Drawing and compositing with blend modes and optional linear-light (`linearBlend`) blending
-- EXIF metadata for JPEG and WebP, ICC profiles for JPEG, and PNG cICP/physical-size chunks
+- Unified `MemoryImage` model with 12 pixel formats (uint1–uint32, int8–int32, float16–float64), grayscale+alpha support, palettes and multi-frame animation
+- 40+ filters and 16 transforms for resizing with Lanczos or filtered downscaling, cropping (including circles and squircles), rotating, blurring, white balance, barrel distortion, gradient fills, dithering, quantization and tone mapping
+- Drawing and compositing with blend modes, linear/radial gradients and optional linear-light (`linearBlend`) blending
+- EXIF metadata for JPEG, PNG, TIFF and WebP, ICC profiles for JPEG, PNG and WebP, and PNG cICP/physical-size chunks
 - Automatic format detection, plus decode/encode helpers by MIME type or file name
 - Guards against oversized or malformed images, and decodes JPEG at 1/2, 1/4 or 1/8 scale for fast thumbnails
 
@@ -40,14 +42,15 @@ Whether you're working with static images or animated graphics, this library is 
 
 | Format                   | Read Support | Write Support | Notes                                                                                                                                                                                                                                                                 |
 | :----------------------- | :----------- | :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **BMP**                  | ✅ Yes       | ✅ Yes        | Bitmap Image File, a common uncompressed raster image format. Often used in Windows environments.                                                                                                                                                                     |
+| **BMP**                  | ✅ Yes       | ✅ Yes        | Bitmap Image File, a common raster image format often used in Windows environments. Supports uncompressed, bitfield and RLE4/RLE8 decoding.                                                                                                                           |
+| **Farbfeld**             | ✅ Yes       | ✅ Yes        | Simple lossless 16-bit RGBA raw image format (`.ff`). Always read and written as four 16-bit channels.                                                                                                                                                                |
 | **GIF** / animated GIF   | ✅ Yes       | ✅ Yes        | Graphics Interchange Format, widely known for supporting animation and transparency. It uses a palette of up to 256 colors.                                                                                                                                           |
 | **ICO**                  | ✅ Yes       | ✅ Yes        | Microsoft Icon format, primarily used for favicons, application icons, and cursors within Windows operating systems. It can store multiple images of different sizes and color depths.                                                                                |
 | **JPG** / JPEG           | ✅ Yes       | ✅ Yes        | Joint Photographic Experts Group, a widely used lossy compression format, ideal for photographs and complex images where file size is a primary concern. It achieves small file sizes by selectively discarding visual information.                                   |
-| **PNG** / animated APNG  | ✅ Yes       | ✅ Yes        | Portable Network Graphics, a lossless compression format that supports transparency (alpha channel) and is excellent for web graphics, logos, and images requiring sharp edges. Animated PNG (APNG) extends PNG to support animation.                                 |
+| **PNG** / animated APNG  | ✅ Yes       | ✅ Yes        | Portable Network Graphics, a lossless compression format that supports transparency (alpha channel), EXIF metadata and animation (APNG). Excellent for web graphics, logos, and images requiring sharp edges.                                                         |
 | **TGA**                  | ✅ Yes       | ✅ Yes        | Truevision Targa (TGA), an older raster graphics file format often used in 3D animation, video games, and professional image editing for storing raw image data.                                                                                                      |
 | **PVR**                  | ✅ Yes       | ✅ Yes        | PowerVR Texture, a texture compression format specifically designed for PowerVR graphics processors. It's commonly used in mobile and embedded graphics applications for efficient texture rendering.                                                                 |
-| **TIFF**                 | ✅ Yes       | ✅ Yes        | Tagged Image File Format, a highly flexible and versatile format for storing raster images, often used in professional photography, scanning, and printing due to its ability to store high-quality image data with various compression schemes (lossless and lossy). |
+| **TIFF**                 | ✅ Yes       | ✅ Yes        | Tagged Image File Format, a highly flexible and versatile format for storing raster images, often used in professional photography, scanning, and printing. Supports multi-page files, low-bit data, predictors and JPEG, CCITT, LZW, Deflate and PackBits compression. |
 | **WEBP** / animated WEBP | ✅ Yes       | ✅ Yes        | A modern image format developed by Google, offering superior compression for both lossy and lossless images, often resulting in smaller file sizes compared to JPEG and PNG. It also supports animation and alpha transparency.                                       |
 | **PNM** / PBM, PGM, PPM  | ✅ Yes       | ❌ No         | Portable Anymap format family, which includes Portable Bitmap (PBM), Portable Graymap (PGM), and Portable Pixmap (PPM). These are simple, uncompressed image formats often used for basic image manipulation and conversions.                                         |
 | **PSD**                  | ✅ Yes       | ❌ No         | Adobe Photoshop Document, the native file format for Adobe Photoshop. It can store image layers, adjustments, masks, and other Photoshop-specific features. This package supports reading the flattened image data.                                                   |
